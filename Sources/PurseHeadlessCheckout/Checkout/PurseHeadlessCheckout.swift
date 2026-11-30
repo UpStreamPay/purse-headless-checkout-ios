@@ -1,9 +1,10 @@
 // Web: packages/headless-checkout/src/headless-checkout.ts
 // Same: session in force, method list, split, fulfilment, setSession survivor rules.
-// Differs: @Published properties rather than Svelte stores / StateFlow; plugin events through a callback; with no redirect, falls back on the session's `success`/`failure` URL rather than `redirection`.
+// Differs: @Published properties rather than Svelte stores / StateFlow; plugin events through a callback; with no redirect, falls back on the session's `success`/`failure` URL rather than `redirection`; an ignored `register` is also a WARNING monitoring event, where web only warns in the console.
 
 import Combine
 import Foundation
+import os
 import UIKit
 
 /// The checkout for one Purse payment session. Create it from the base64 `widget.data` blob your
@@ -1267,6 +1268,9 @@ public final class PurseHeadlessCheckout: ObservableObject {
 
     static let maxReasonLength = 200
 
+    /// Console warnings for calls the checkout ignores rather than refuses — web's `console.warn`.
+    static let logger = Logger(subsystem: "eu.purse.checkout", category: "PurseHeadlessCheckout")
+
     /// Web's answer to an item no plugin serves (an unknown template, an unlinked product): fatal
     /// at engagement, out of the split and refused for the rest of the session.
     private func deactivateUnserved(_ itemId: String) {
@@ -1492,12 +1496,22 @@ public final class PurseHeadlessCheckout: ObservableObject {
     /// Decide whether `method`'s fresh card should be saved at `/validate`, optionally under `name`
     /// — web's `method.register(value, {name})`. The label must match web's `^[a-zA-Z0-9\s]{1,25}$`
     /// and be unique across saved tokens.
+    ///
+    /// On a method whose `save_token_mode` forbids saving, the call is ignored, as on web: a warning
+    /// is logged and a WARNING `HEADLESS_CHECKOUT_METHOD_REGISTER` event carries
+    /// `METHOD_NOT_REGISTERABLE`. Nothing is thrown (SDK-12583 #28).
     public func register(_ method: PrimaryMethod, registered: Bool = true, name: String? = nil) throws {
         guard method.canBeRegistered else {
-            throw PurseCheckoutError.walletOperationFailed(
-                "\(method.id) cannot be registered (save_token_mode=\(method.saveTokenMode))",
-                .methodNotRegisterable
+            Self.logger.warning(
+                "[METHOD_NOT_REGISTERABLE] register ignored for \(method.id, privacy: .public): save_token_mode=\(String(describing: method.saveTokenMode), privacy: .public)"
             )
+            // No `saveToken`: no decision was made, and an opt-in metric must not count one.
+            postMonitoring(.methodRegister, .warning, monitoringPayload([
+                "partner": .string(method.partner.wireValue),
+                "method": .string(method.method.wireValue),
+                "code": .string(PurseErrorCode.methodNotRegisterable.rawValue)
+            ]))
+            return
         }
         if let name { try validateTokenLabel(name, excludingTokenId: nil) }
         registrationByMethod[method.id] = RegistrationState(

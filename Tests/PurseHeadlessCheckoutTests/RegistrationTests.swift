@@ -149,22 +149,40 @@ struct RegistrationTests {
         #expect(checkout.registrationOf(method).registered)
     }
 
-    @Test func registerRefusesAMethodThatCannotBeRegistered() throws {
+    /// SDK-12583 #28: web ignores `register(true)` under `save_token: false` with a console warning.
+    /// So does iOS — no throw, no decision recorded — and the call still shows up in monitoring.
+    @Test func registerIgnoresAMethodThatCannotBeRegistered() async throws {
+        let monitoringHost = "api.registrationmonitoring.example"
+        StubURLProtocol.reset(host: monitoringHost)
+        StubURLProtocol.set("headless_checkout", .ok("{}"), host: monitoringHost)
         let protocols = TestSessions.cardProtocol(settings: ["save_token_mode": "NEVER"])
         let checkout = try PurseHeadlessCheckout(
             widgetData: TestSessions.widgetData(paymentSession: TestSessions.paymentSession(protocols: protocols)),
-            urlSession: StubURLProtocol.session()
+            urlSession: StubURLProtocol.session(),
+            monitoringAPIRootOverride: "https://\(monitoringHost)/widget/headless_checkout"
         )
+        await checkout.pendingMonitoringInstall?.value
         let method = try #require(checkout.paymentMethods.compactMap { item -> PrimaryMethod? in
             if case let .primaryMethod(method) = item { return method }
             return nil
         }.first)
-        do {
-            try checkout.register(method)
-            Issue.record("expected a non-registerable method to be refused")
-        } catch let error as PurseCheckoutError {
-            #expect(error.code == .methodNotRegisterable)
-        }
+
+        try checkout.register(method, registered: true, name: "not even validated")
+
+        #expect(!checkout.registrationOf(method).registered)
+        #expect(checkout.registrationOf(method).name == nil)
+
+        checkout.teardown()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let events = StubURLProtocol.bodies(for: "headless_checkout", host: monitoringHost)
+            .flatMap { $0.array ?? [] }
+            .compactMap { $0["event"] }
+        let register = try #require(events.first { $0["code"]?.stringValue == "HEADLESS_CHECKOUT_METHOD_REGISTER" })
+        #expect(register["type"]?.stringValue == "WARNING")
+        #expect(register["payload"]?["code"]?.stringValue == "METHOD_NOT_REGISTERABLE")
+        // Partner, method and code only: no decision was made, so no `saveToken` to count.
+        #expect(register["payload"]?["saveToken"] == nil)
+        #expect(register["payload"]?.objectValue.map { Set($0.keys) } == ["partner", "method", "code"])
     }
 
     @Test func registerRejectsAnInvalidLabel() throws {
