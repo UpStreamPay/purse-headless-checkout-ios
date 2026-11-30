@@ -77,7 +77,10 @@ public final class PurseHeadlessCheckout: ObservableObject {
     /// Whether the split covers the amount *and* every item in it reports its form complete.
     @Published public private(set) var isPaymentFulfilled = false
 
-    /// The submittable set: each applied secondary's slice, plus the primary's remainder.
+    /// The submittable set: each applied secondary's slice, plus the primary's remainder once its
+    /// form is complete. A primary engaged before input (``setPrimary(_:)`` is allowed then) is left
+    /// out until its form reports valid, as on web, where the element is not in the split until it
+    /// is filled (SDK-12583 #30).
     @Published public private(set) var amountSplit: [PaymentSplit] = []
 
     /// Bumped per item id when `setSession` changes its configuration, or when the rest to pay moves
@@ -651,14 +654,19 @@ public final class PurseHeadlessCheckout: ObservableObject {
     /// Pay with a saved card. When the token ``PaymentToken/requiresCVV``, the fulfilment gate is
     /// armed: the checkout is not fulfilled until the CVV form reports valid.
     public func setPrimaryToken(_ token: PaymentToken) throws {
-        try selectPrimary(itemId: token.id)
+        // Armed before `selectPrimary`'s refresh, so `amountSplit` never shows the token for one
+        // publication before its CVV gate drops it. Disarmed if the token is refused.
+        let arming = token.requiresCVV && fulfilledByItem[token.id] == nil
+        if arming { fulfilledByItem[token.id] = false }
+        do {
+            try selectPrimary(itemId: token.id)
+        } catch {
+            if arming { fulfilledByItem[token.id] = nil }
+            throw error
+        }
         postMonitoring(.primaryTokenSetAsPrimary, .info, monitoringPayload([
             "partner": .string(token.partner.wireValue), "method": .string(token.method.wireValue)
         ]))
-        if token.requiresCVV, fulfilledByItem[token.id] == nil {
-            fulfilledByItem[token.id] = false
-            refresh()
-        }
     }
 
     /// Engages the live item, not the caller's copy: a host can outlive a `setSession` (SDK-12349).
@@ -1165,9 +1173,12 @@ public final class PurseHeadlessCheckout: ObservableObject {
         publishItems()
 
         remainingAmountToPay = splitter.primaryReach
-        amountSplit = splitter.splits
         // First: an amount-bound item it rebuilds is unfulfilled until it prepares again.
         notifyAmountUpdate()
+        // After `notifyAmountUpdate`, like `isPaymentFulfilled`, and from the same "form incomplete"
+        // signal: an item that never reported one (a redirection method) is in.
+        let unfilledPrimary = splitter.primaryMethod.flatMap { fulfilledByItem[$0.id] == false ? $0.id : nil }
+        amountSplit = splitter.splits.filter { $0.source.id != unfilledPrimary }
         let fulfilled = splitter.fulfilled && unfulfilledItemId == nil
         if fulfilled != isPaymentFulfilled {
             postMonitoring(.paymentFulfilled, .info, monitoringPayload(["isFulfilled": .bool(fulfilled)]))

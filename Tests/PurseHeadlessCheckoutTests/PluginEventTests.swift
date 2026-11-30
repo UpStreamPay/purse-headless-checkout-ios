@@ -199,6 +199,26 @@ struct PluginEventTests {
         #expect(checkout.isPaymentFulfilled)
     }
 
+    /// `amountSplit` is computed after the amount update drops the rebuilt primary's fulfilment, so
+    /// the published split never lists a primary that can no longer pay (SDK-12583 #30).
+    @Test func anAmountBoundPrimaryLeavesTheSplitUntilItPreparesAgain() throws {
+        let plugin = StubPlugin(partner: .purse, method: .creditCard, reloads: true)
+        let checkout = try makeCheckout(plugin: plugin, protocols: Self.cardAndGiftCard)
+        let method = try card(checkout)
+        let host = try checkout.host(for: method)
+        host.setFulfilled(true)
+        try host.setAsPrimary()
+        #expect(checkout.amountSplit.contains { $0.source.id == method.id })
+
+        try checkout.applySecondary(giftCard, amount: giftCard.balance)
+
+        #expect(!checkout.isPaymentFulfilled)
+        #expect(checkout.amountSplit.map(\.source.id) == [giftCard.id])
+
+        try checkout.host(for: method).setFulfilled(true)
+        #expect(checkout.amountSplit.map(\.source.id) == [giftCard.id, method.id])
+    }
+
     /// Out of its amount bounds the element is not rebuilt (its `/init` would fail for good), and is
     /// once the amount brings it back.
     @Test func anAmountBoundElementWaitsForItsBoundsBeforeRebuilding() throws {
