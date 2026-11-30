@@ -102,6 +102,30 @@ struct SavedSecondaryBalanceTests {
         #expect(checkout.sessionState == .ready)
     }
 
+    /// SDK-12583 #18: a saved card the issuer refused is listed, and taking it raises web's
+    /// `METHOD_DISABLED` with the state saying why — not `FAILED_TO_INIT_SECONDARY_TOKEN`, which is
+    /// for a card tokenized during the session.
+    @Test func applyingARefusedSavedCardIsMethodDisabled() async throws {
+        StubURLProtocol.reset(host: Self.host)
+        await InitGuard.shared.reset()
+        defer { Task { await InitGuard.shared.reset() } }
+        StubURLProtocol.set("/init", .failure(400, #"{"error":"SOME_OTHER_ERROR"}"#), host: Self.host)
+
+        let checkout = try makeCheckout(widgetData: widgetData(protocols: illicadoProtocols()))
+        await checkout.pendingSecondaryBalanceResolution?.value
+        let token = try #require(checkout.savedSecondaryTokens.first)
+
+        do {
+            try checkout.applySecondary(token, amount: 10)
+            Issue.record("expected a refused saved card to be refused")
+        } catch let PurseCheckoutError.methodDisabled(itemId, disabled) {
+            #expect(itemId == token.id)
+            #expect(disabled == .tokenInitFailed)
+            #expect(PurseCheckoutError.methodDisabled(itemId: itemId, disabled: disabled).code == .methodDisabled)
+        }
+        #expect(checkout.appliedSecondaries.isEmpty)
+    }
+
     // MARK: A terminal /init failure ends the whole session
 
     /// `InitGuard.shared` never evicts a terminal failure, so reset it around this test or the

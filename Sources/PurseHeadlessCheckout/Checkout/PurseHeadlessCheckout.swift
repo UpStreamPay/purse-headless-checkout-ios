@@ -749,11 +749,10 @@ public final class PurseHeadlessCheckout: ObservableObject {
     public func applySecondary(_ token: SavedSecondaryToken, amount: Decimal? = nil) throws {
         let current = savedSecondaryTokens.first { $0.id == token.id } ?? token
 
+        // SDK-12583 #18: web's METHOD_DISABLED, the state saying why. FAILED_TO_INIT_SECONDARY_TOKEN
+        // stays for a card the shopper tokenizes during the session.
         if let disabled = current.disabled {
-            throw PurseCheckoutError.secondaryTokenizationFailed(
-                "saved token \(current.id) is disabled (\(disabled.code.rawValue))",
-                .failedToInitSecondaryToken
-            )
+            throw PurseCheckoutError.methodDisabled(itemId: current.id, disabled: disabled)
         }
         guard current.balanceResolved else {
             throw PurseCheckoutError.secondaryTokenizationFailed(
