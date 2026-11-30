@@ -178,7 +178,7 @@ struct PluginEventTests {
         #expect(checkout.isPaymentFulfilled)
         let generation = checkout.itemGenerations[method.id] ?? 0
 
-        try checkout.applySecondary(giftCard)
+        try checkout.applySecondary(giftCard, amount: giftCard.balance)
 
         #expect(checkout.itemGenerations[method.id] == generation + 1)
         #expect(host.buildContext().collected.isEmpty)
@@ -212,7 +212,7 @@ struct PluginEventTests {
             pan: "9250000000009999", cvv: nil, name: "", balance: 100
         )
 
-        try checkout.applySecondary(wholeOrder)
+        try checkout.applySecondary(wholeOrder, amount: 100)
         #expect(checkout.paymentMethods.first { $0.id == method.id }?.disabled?.code == .paymentFulfilled)
         #expect(checkout.itemGenerations[method.id] == nil)
         #expect(host.buildContext().collected.isEmpty)
@@ -262,7 +262,7 @@ struct PluginEventTests {
         host.setFulfilled(true)
         try host.setAsPrimary()
 
-        try checkout.applySecondary(giftCard)
+        try checkout.applySecondary(giftCard, amount: giftCard.balance)
 
         #expect(checkout.itemGenerations[method.id] == nil)
         #expect(host.buildContext().collected["token"]?.stringValue == "t")

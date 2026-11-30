@@ -192,7 +192,7 @@ struct SavedSecondaryBalanceTests {
         await checkout.pendingSecondaryBalanceResolution?.value
 
         // Same value the merchant captured before resolution — it must still work.
-        try checkout.applySecondary(stale)
+        try checkout.applySecondary(stale, amount: 30)
         #expect(checkout.appliedSecondaries.count == 1)
         #expect(checkout.remainingAmountToPay < 100)
     }

@@ -727,8 +727,10 @@ public final class PurseHeadlessCheckout: ObservableObject {
         }
     }
 
-    /// Draw a tokenized secondary instrument into the split. See
-    /// ``PursePaymentSplitter/takeSplit(_:requestedAmount:)`` for the refusal rules.
+    /// Draw a tokenized secondary instrument into the split. A fractionable gift card (take policy
+    /// `none`) needs `amount` and throws `INVALID_TAKE_AMOUNT` without one; a `max` card ignores it
+    /// and draws the most it can. See ``PursePaymentSplitter/takeSplit(_:requestedAmount:)`` for the
+    /// refusal rules.
     public func applySecondary(_ token: SecondaryToken, amount: Decimal? = nil) throws {
         try splitter.takeSplit(token, requestedAmount: amount)
         postMonitoring(.secondaryTokenTake, .info, monitoringPayload([
