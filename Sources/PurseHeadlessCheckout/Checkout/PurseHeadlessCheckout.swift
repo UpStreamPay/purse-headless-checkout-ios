@@ -684,6 +684,15 @@ public final class PurseHeadlessCheckout: ObservableObject {
         if let disabled = current?.disabled {
             throw PurseCheckoutError.methodDisabled(itemId: itemId, disabled: disabled)
         }
+        // SDK-12583 #44: web refuses an item no plugin serves at engagement, not at mount or submit.
+        // Not web's ELEMENT_NOT_FULFILLED: engaging before input is allowed here. The item is not
+        // engaged and another primary stays; only when this very item already is the primary (a
+        // restore path engages without this check) does `deactivate` clear it.
+        guard registry.plugin(partner: live.partner, method: live.method, session: session.source) != nil else {
+            let disabled = Self.unservedState
+            deactivate(itemId, disabled)
+            throw PurseCheckoutError.methodDisabled(itemId: itemId, disabled: disabled)
+        }
         splitter.setPrimary(live)
         refresh()
     }
@@ -1282,10 +1291,13 @@ public final class PurseHeadlessCheckout: ObservableObject {
     static let logger = Logger(subsystem: "eu.purse.checkout", category: "PurseHeadlessCheckout")
 
     /// Web's answer to an item no plugin serves (an unknown template, an unlinked product): fatal
-    /// at engagement, out of the split and refused for the rest of the session.
+    /// at engagement, out of the split and refused for the rest of the session. `selectPrimary`
+    /// applies it at engagement; this is the same answer at mount and at submit.
     private func deactivateUnserved(_ itemId: String) {
-        deactivate(itemId, .partnerUIFatalError(reason: "no plugin serves this method"))
+        deactivate(itemId, Self.unservedState)
     }
+
+    private static let unservedState = DisabledState.partnerUIFatalError(reason: "no plugin serves this method")
 
     /// Web's `fatalError` → `clearSplit` + `deactivateMop`.
     private func deactivate(_ itemId: String, _ state: DisabledState) {

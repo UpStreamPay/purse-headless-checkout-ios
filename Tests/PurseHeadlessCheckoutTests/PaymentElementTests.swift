@@ -239,14 +239,82 @@ struct PaymentElementTests {
             Issue.record("wero is not a primary method")
             return
         }
-        try checkout.setPrimary(method)
-
         _ = checkout.paymentElement(for: wero, listener: Spy())
         await Task.yield()
 
         #expect(checkout.paymentMethods.first { $0.id == "axepta-wero" }?.disabled?.code == .partnerUIFatalError)
         #expect(checkout.amountSplit.isEmpty)
         #expect(throws: PurseCheckoutError.self) { try checkout.setPrimary(method) }
+    }
+
+    /// SDK-12583 #44: `setPrimary` itself refuses it with `METHOD_DISABLED` and retires it, before
+    /// any element is built. The primary already engaged stays engaged.
+    @Test func engagingAMethodNothingServesIsRefusedAndRetiresIt() throws {
+        let protocols: [String: Any] = [
+            "axepta": ["wero": ["configurations": [
+                "stable": true, "labels": [], "template": "axepta_wero", "settings": [:],
+            ]]],
+            "purse": ["creditcard": ["configurations": [
+                "stable": true, "labels": [], "settings": [:],
+                "vault": ["vendor": "purse", "supported_brands": ["VISA"]],
+            ]]],
+        ]
+        let checkout = try PurseHeadlessCheckout(
+            widgetData: TestSessions.widgetData(
+                apiURL: "https://\(Self.host)/payment/v1",
+                paymentSession: TestSessions.paymentSession(id: "unserved-engage", amount: 100, protocols: protocols)
+            ),
+            registry: PluginRegistry(),
+            urlSession: StubURLProtocol.session()
+        )
+        guard case let .primaryMethod(card)? = checkout.paymentMethods.first(where: { $0.id == "purse-creditcard" }),
+              case let .primaryMethod(wero)? = checkout.paymentMethods.first(where: { $0.id == "axepta-wero" })
+        else {
+            Issue.record("expected a card and wero primary")
+            return
+        }
+        try checkout.setPrimary(card)
+
+        do {
+            try checkout.setPrimary(wero)
+            Issue.record("expected an unserved method to be refused")
+        } catch let error as PurseCheckoutError {
+            #expect(error.code == .methodDisabled)
+        }
+
+        #expect(checkout.paymentMethods.first { $0.id == "axepta-wero" }?.disabled?.code == .partnerUIFatalError)
+        #expect(checkout.amountSplit.map(\.source.id) == ["purse-creditcard"])
+    }
+
+    /// The same refusal through `setPrimaryToken`: the saved card is retired on the published
+    /// `paymentTokens` list too, not only internally.
+    @Test func engagingASavedTokenNothingServesShowsItDisabled() throws {
+        let token: [String: Any] = ["id": "tok-unserved", "value": "v1", "description": ["masked_pan": "•••• 1111"]]
+        let registry = PluginRegistry()
+        registry.reset()
+        let checkout = try PurseHeadlessCheckout(
+            widgetData: TestSessions.widgetData(
+                apiURL: "https://\(Self.host)/payment/v1",
+                paymentSession: TestSessions.paymentSession(
+                    id: "unserved-token", amount: 100,
+                    protocols: TestSessions.cardProtocol(integratedTokens: [token])
+                )
+            ),
+            registry: registry,
+            urlSession: StubURLProtocol.session()
+        )
+        let saved = try #require(checkout.paymentTokens.first)
+        #expect(saved.disabled == nil)
+
+        do {
+            try checkout.setPrimaryToken(saved)
+            Issue.record("expected an unserved saved token to be refused")
+        } catch let error as PurseCheckoutError {
+            #expect(error.code == .methodDisabled)
+        }
+
+        #expect(checkout.paymentTokens.first { $0.id == saved.id }?.disabled?.code == .partnerUIFatalError)
+        #expect(checkout.amountSplit.isEmpty)
     }
 
     // MARK: The flow
