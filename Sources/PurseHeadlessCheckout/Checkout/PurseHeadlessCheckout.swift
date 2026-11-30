@@ -475,13 +475,19 @@ public final class PurseHeadlessCheckout: ObservableObject {
     }
 
     /// Present the redirect the last `/validate` asked for, if there is one. Returns `nil` when no
-    /// redirect is required — the common case, and **not** an error.
+    /// redirect is required — the common case, and **not** an error. A final answer in front of
+    /// Purse's confirmation page needs none: see ``pendingRedirect(for:)``.
     @discardableResult
     public func presentRedirectIfNeeded(
         for result: ValidationResult,
         using presenter: any RedirectPresenter
     ) async throws -> RedirectOutcome? {
         guard let action = pendingRedirect(for: result) else { return nil }
+        return try await present(action, using: presenter)
+    }
+
+    /// The `onRedirection` hook, then the presenter, logged once. `nil` when the hook took it over.
+    func present(_ action: RedirectAction, using presenter: any RedirectPresenter) async throws -> RedirectOutcome? {
 
         // Every exit is logged here, once: the response's own redirect and the session's
         // success/failure fallback (a refused payment included) both come through this method.
@@ -524,8 +530,22 @@ public final class PurseHeadlessCheckout: ObservableObject {
     /// The redirect the last `/validate` asked for, if any. Reaching the returned action's
     /// destination is **not** an outcome: the final redirect is built server-side and can land on a
     /// URL this client cannot read.
+    ///
+    /// `nil` after a final answer (`SUCCESS`, `FAILED`, `ERROR`) whose only redirect is Purse's
+    /// confirmation page (`/client-sessions/{id}/redirection`): the answer is the outcome and there
+    /// is nothing left to confirm. A pending answer in front of that page still returns it, to
+    /// follow and then confirm from your backend (SDK-12583 #12).
     public func pendingRedirect(for result: ValidationResult) -> RedirectAction? {
-        responseRedirect(for: result) ?? sessionFallbackRedirect(for: result)
+        if confirmationPage(for: result) != nil, result.isFinal { return nil }
+        return responseRedirect(for: result) ?? sessionFallbackRedirect(for: result)
+    }
+
+    /// The redirect `/validate` asked for when it is Purse's own confirmation page — a page after
+    /// the answer, not a step the payment still needs.
+    func confirmationPage(for result: ValidationResult) -> RedirectAction? {
+        guard let action = responseRedirect(for: result), action.targetURL?.isWidgetConfirmationEndpoint == true
+        else { return nil }
+        return action
     }
 
     /// The redirect the `/validate` answer itself asks for — a step the payment still needs.

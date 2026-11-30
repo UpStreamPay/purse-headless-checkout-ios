@@ -52,14 +52,20 @@ struct PaymentElementTests {
     private final class SpyPresenter: RedirectPresenter {
         var presented: [RedirectAction] = []
         var answer: RedirectOutcome = .returned(url: nil)
+        var failure: (any Error)?
         func present(_ action: RedirectAction) async throws -> RedirectOutcome {
             presented.append(action)
+            if let failure { throw failure }
             return answer
         }
     }
 
     /// `empty` drops even the built-in card and redirection modules, so nothing renders.
-    private func makeCheckout(empty: Bool = false, extra: [String: Any] = [:]) throws -> PurseHeadlessCheckout {
+    private func makeCheckout(
+        empty: Bool = false,
+        extra: [String: Any] = [:],
+        hooks: PurseCheckoutHooks? = nil
+    ) throws -> PurseHeadlessCheckout {
         let registry = PluginRegistry()
         registry.reset()
         if !empty { registry.install(StubModule()) }
@@ -68,6 +74,7 @@ struct PaymentElementTests {
                 apiURL: "https://\(Self.host)/payment/v1",
                 paymentSession: TestSessions.paymentSession(id: "payment-element-session", amount: 100, extra: extra)
             ),
+            hooks: hooks,
             registry: registry,
             urlSession: StubURLProtocol.session()
         )
@@ -334,6 +341,149 @@ struct PaymentElementTests {
             return
         }
         #expect(result.status == .failed)
+    }
+
+    private static let confirmationPage =
+        "https://\(host)/payment/v2/client-sessions/payment-element-session/redirection"
+
+    private func stubValidateBehindConfirmation(_ status: String) {
+        stubValidate(#"{"global_status":"\#(status)","results":[],"redirection":{"url":"\#(Self.confirmationPage)"}}"#)
+    }
+
+    private struct PageFailedToLoad: Error {}
+
+    /// SDK-12583 #12: Purse's own confirmation page is followed like web and Android, and a final
+    /// `/validate` answer stays the outcome — whether the shopper comes back, closes the page, or it
+    /// fails to load.
+    @Test(arguments: [RedirectOutcome?.some(.returned(url: nil)), .some(.canceled), nil])
+    func aFinalAnswerFollowsTheConfirmationPageThenCompletes(_ answer: RedirectOutcome?) async throws {
+        stubValidateBehindConfirmation("SUCCESS")
+        let checkout = try makeCheckout()
+        let spy = Spy()
+        let presenter = SpyPresenter()
+        if let answer { presenter.answer = answer } else { presenter.failure = PageFailedToLoad() }
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy, redirect: presenter)
+        await element.submit().value
+
+        #expect(presenter.presented.map(\.targetURL) == [Self.confirmationPage])
+        #expect(spy.requiresAction == 1)
+        #expect(spy.outcomes.count == 1)
+        guard case let .completed(result) = try #require(spy.outcomes.first) else {
+            Issue.record("a final answer behind the confirmation page is a completion — got \(spy.outcomes)")
+            return
+        }
+        #expect(result.isSuccess)
+    }
+
+    /// A pending answer behind the confirmation page is not settled: `.completed` with WAITING
+    /// reads as a refusal. It ends as any redirect does, and the merchant confirms from its backend.
+    @Test func aPendingAnswerBehindTheConfirmationPageIsARedirectReturn() async throws {
+        stubValidateBehindConfirmation("WAITING")
+        let checkout = try makeCheckout()
+        let spy = Spy()
+        let presenter = SpyPresenter()
+        let back = try #require(URL(string: "https://shop.example/return?purse-redirection-data=h.\(Self.claims).s"))
+        presenter.answer = .returned(url: back)
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy, redirect: presenter)
+        await element.submit().value
+
+        #expect(presenter.presented.map(\.targetURL) == [Self.confirmationPage])
+        #expect(spy.outcomes.count == 1)
+        guard case let .returnedFromRedirect(url) = try #require(spy.outcomes.first) else {
+            Issue.record("a pending answer is never settled here — got \(spy.outcomes)")
+            return
+        }
+        #expect(url == back)
+    }
+
+    /// The validation is spent behind the confirmation page, so a pending answer is never
+    /// `.canceled` or `.failed`: closed, failed to load or never opened (no presenter), it is a
+    /// redirect return with no URL, which the merchant confirms from its backend.
+    @Test(arguments: ["canceled", "failed", "no presenter"])
+    func aPendingAnswerBehindTheConfirmationPageNeverCancelsOrFails(_ how: String) async throws {
+        stubValidateBehindConfirmation("WAITING")
+        let checkout = try makeCheckout()
+        let spy = Spy()
+        let presenter = SpyPresenter()
+        presenter.answer = .canceled
+        if how == "failed" { presenter.failure = PageFailedToLoad() }
+
+        let element = checkout.paymentElement(
+            for: try selectCard(checkout), listener: spy, redirect: how == "no presenter" ? nil : presenter
+        )
+        await element.submit().value
+
+        #expect(spy.outcomes.count == 1)
+        guard case let .returnedFromRedirect(url) = try #require(spy.outcomes.first) else {
+            Issue.record("a spent validation never cancels or fails — got \(spy.outcomes)")
+            return
+        }
+        #expect(url == nil)
+    }
+
+    /// With no presenter a final answer is the outcome, and nothing is opened.
+    @Test func aFinalAnswerBehindTheConfirmationPageWithNoPresenterCompletes() async throws {
+        stubValidateBehindConfirmation("SUCCESS")
+        let checkout = try makeCheckout()
+        let spy = Spy()
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy)
+        await element.submit().value
+
+        #expect(spy.requiresAction == 0)
+        guard case .completed = try #require(spy.outcomes.first) else {
+            Issue.record("expected a completion, got \(spy.outcomes)")
+            return
+        }
+    }
+
+    /// The merchant's `onRedirection` hook takes the confirmation page over: the SDK opens nothing
+    /// and holds nothing for a return. The attempt concludes on the answer like any other end.
+    @Test(arguments: ["SUCCESS", "WAITING"])
+    func aConfirmationPageTheHookTakesOverConcludesOnTheAnswer(_ status: String) async throws {
+        stubValidateBehindConfirmation(status)
+        let checkout = try makeCheckout(hooks: PurseCheckoutHooks(onRedirection: { _ in true }))
+        let spy = Spy()
+        let presenter = SpyPresenter()
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy, redirect: presenter)
+        await element.submit().value
+        await Task.yield()
+
+        #expect(presenter.presented.isEmpty)
+        #expect(spy.requiresAction == 1)
+        #expect(spy.outcomes.count == 1)
+        switch try #require(spy.outcomes.first) {
+        case .completed: #expect(status == "SUCCESS")
+        case let .returnedFromRedirect(url): #expect(status == "WAITING" && url == nil)
+        default: Issue.record("expected the answer, got \(spy.outcomes)")
+        }
+    }
+
+    /// SDK-12583 #12, for a merchant who follows redirects itself: after a final answer the
+    /// confirmation page is not handed back as a redirect to confirm, and nothing is opened. A
+    /// pending answer still hands it back.
+    @Test func thePublicRedirectAPIConcludesOnAFinalAnswerBehindTheConfirmationPage() async throws {
+        stubValidateBehindConfirmation("SUCCESS")
+        let checkout = try makeCheckout()
+        try selectCard(checkout)
+        let result = try await checkout.submitPayment()
+        let presenter = SpyPresenter()
+
+        #expect(checkout.pendingRedirect(for: result) == nil)
+        #expect(try await checkout.presentRedirectIfNeeded(for: result, using: presenter) == nil)
+        #expect(presenter.presented.isEmpty)
+    }
+
+    @Test func thePublicRedirectAPIStillHandsBackTheConfirmationPageForAPendingAnswer() async throws {
+        stubValidateBehindConfirmation("WAITING")
+        let checkout = try makeCheckout()
+        try selectCard(checkout)
+        let result = try await checkout.submitPayment()
+
+        #expect(checkout.pendingRedirect(for: result)?.targetURL == Self.confirmationPage)
     }
 
     @Test func aDismissedRedirectIsACancel() async throws {
