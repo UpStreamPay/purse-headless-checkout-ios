@@ -92,7 +92,7 @@ jobs:
     # What release.yml builds, on the toolchain it builds with (macos-15, an older Xcode on purpose),
     # unsigned. That compiler is not the one the jobs above use: v1.2.0 failed to release on a Swift
     # 6.1 concurrency error that Xcode 26 accepts, and nothing had built with Xcode 16 before.
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Checkout

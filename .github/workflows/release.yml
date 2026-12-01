@@ -23,7 +23,7 @@ jobs:
     name: Build & publish XCFrameworks
     # Older than CI's macos-26 on purpose: the .swiftinterface is written by this Xcode, and an
     # older one keeps the binaries importable by merchants who have not upgraded yet.
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     # Every release waits for a codeowner: the `release` environment requires a review from
     # @UpStreamPay/pci-dss and holds the signing secrets and the release token.
