@@ -18,7 +18,7 @@ concurrency:
 jobs:
   publish:
     # Same Xcode as release.yml, so the .swiftinterface matches what a release ships.
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     outputs:
       version: ${{ steps.version.outputs.version }}
