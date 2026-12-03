@@ -8,7 +8,11 @@ import Foundation
 /// after ``completed(_:)``.
 public enum PaymentOutcome {
 
-    /// `/validate` answered without a redirect.
+    /// `/validate` answered without a redirect, or with only a page to show after it: the
+    /// session's success/failure page, or Purse's confirmation page
+    /// (`/client-sessions/{id}/redirection`) after a final answer (`SUCCESS`, `FAILED`, `ERROR`).
+    /// Closing that page does not change the answer. A pending answer behind the confirmation page
+    /// ends as ``returnedFromRedirect(url:)`` instead, never as ``canceled`` or ``failed(_:)``.
     case completed(ValidationResult)
 
     /// The shopper came back from a redirect. **Not** an outcome: the final redirect is built

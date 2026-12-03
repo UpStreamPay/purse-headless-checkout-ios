@@ -1,9 +1,10 @@
 // Web: packages/headless-checkout/src/headless-checkout.ts
 // Same: session in force, method list, split, fulfilment, setSession survivor rules.
-// Differs: @Published properties rather than Svelte stores / StateFlow; plugin events through a callback; with no redirect, falls back on the session's `success`/`failure` URL rather than `redirection`.
+// Differs: @Published properties rather than Svelte stores / StateFlow; plugin events through a callback; with no redirect, falls back on the session's `success`/`failure` URL rather than `redirection`; an ignored `register` is also a WARNING monitoring event, where web only warns in the console.
 
 import Combine
 import Foundation
+import os
 import UIKit
 
 /// The checkout for one Purse payment session. Create it from the base64 `widget.data` blob your
@@ -76,7 +77,10 @@ public final class PurseHeadlessCheckout: ObservableObject {
     /// Whether the split covers the amount *and* every item in it reports its form complete.
     @Published public private(set) var isPaymentFulfilled = false
 
-    /// The submittable set: each applied secondary's slice, plus the primary's remainder.
+    /// The submittable set: each applied secondary's slice, plus the primary's remainder once its
+    /// form is complete. A primary engaged before input (``setPrimary(_:)`` is allowed then) is left
+    /// out until its form reports valid, as on web, where the element is not in the split until it
+    /// is filled (SDK-12583 #30).
     @Published public private(set) var amountSplit: [PaymentSplit] = []
 
     /// Bumped per item id when `setSession` changes its configuration, or when the rest to pay moves
@@ -475,13 +479,19 @@ public final class PurseHeadlessCheckout: ObservableObject {
     }
 
     /// Present the redirect the last `/validate` asked for, if there is one. Returns `nil` when no
-    /// redirect is required — the common case, and **not** an error.
+    /// redirect is required — the common case, and **not** an error. A final answer in front of
+    /// Purse's confirmation page needs none: see ``pendingRedirect(for:)``.
     @discardableResult
     public func presentRedirectIfNeeded(
         for result: ValidationResult,
         using presenter: any RedirectPresenter
     ) async throws -> RedirectOutcome? {
         guard let action = pendingRedirect(for: result) else { return nil }
+        return try await present(action, using: presenter)
+    }
+
+    /// The `onRedirection` hook, then the presenter, logged once. `nil` when the hook took it over.
+    func present(_ action: RedirectAction, using presenter: any RedirectPresenter) async throws -> RedirectOutcome? {
 
         // Every exit is logged here, once: the response's own redirect and the session's
         // success/failure fallback (a refused payment included) both come through this method.
@@ -524,8 +534,22 @@ public final class PurseHeadlessCheckout: ObservableObject {
     /// The redirect the last `/validate` asked for, if any. Reaching the returned action's
     /// destination is **not** an outcome: the final redirect is built server-side and can land on a
     /// URL this client cannot read.
+    ///
+    /// `nil` after a final answer (`SUCCESS`, `FAILED`, `ERROR`) whose only redirect is Purse's
+    /// confirmation page (`/client-sessions/{id}/redirection`): the answer is the outcome and there
+    /// is nothing left to confirm. A pending answer in front of that page still returns it, to
+    /// follow and then confirm from your backend (SDK-12583 #12).
     public func pendingRedirect(for result: ValidationResult) -> RedirectAction? {
-        responseRedirect(for: result) ?? sessionFallbackRedirect(for: result)
+        if confirmationPage(for: result) != nil, result.isFinal { return nil }
+        return responseRedirect(for: result) ?? sessionFallbackRedirect(for: result)
+    }
+
+    /// The redirect `/validate` asked for when it is Purse's own confirmation page — a page after
+    /// the answer, not a step the payment still needs.
+    func confirmationPage(for result: ValidationResult) -> RedirectAction? {
+        guard let action = responseRedirect(for: result), action.targetURL?.isWidgetConfirmationEndpoint == true
+        else { return nil }
+        return action
     }
 
     /// The redirect the `/validate` answer itself asks for — a step the payment still needs.
@@ -630,14 +654,19 @@ public final class PurseHeadlessCheckout: ObservableObject {
     /// Pay with a saved card. When the token ``PaymentToken/requiresCVV``, the fulfilment gate is
     /// armed: the checkout is not fulfilled until the CVV form reports valid.
     public func setPrimaryToken(_ token: PaymentToken) throws {
-        try selectPrimary(itemId: token.id)
+        // Armed before `selectPrimary`'s refresh, so `amountSplit` never shows the token for one
+        // publication before its CVV gate drops it. Disarmed if the token is refused.
+        let arming = token.requiresCVV && fulfilledByItem[token.id] == nil
+        if arming { fulfilledByItem[token.id] = false }
+        do {
+            try selectPrimary(itemId: token.id)
+        } catch {
+            if arming { fulfilledByItem[token.id] = nil }
+            throw error
+        }
         postMonitoring(.primaryTokenSetAsPrimary, .info, monitoringPayload([
             "partner": .string(token.partner.wireValue), "method": .string(token.method.wireValue)
         ]))
-        if token.requiresCVV, fulfilledByItem[token.id] == nil {
-            fulfilledByItem[token.id] = false
-            refresh()
-        }
     }
 
     /// Engages the live item, not the caller's copy: a host can outlive a `setSession` (SDK-12349).
@@ -653,6 +682,15 @@ public final class PurseHeadlessCheckout: ObservableObject {
             )
         }
         if let disabled = current?.disabled {
+            throw PurseCheckoutError.methodDisabled(itemId: itemId, disabled: disabled)
+        }
+        // SDK-12583 #44: web refuses an item no plugin serves at engagement, not at mount or submit.
+        // Not web's ELEMENT_NOT_FULFILLED: engaging before input is allowed here. The item is not
+        // engaged and another primary stays; only when this very item already is the primary (a
+        // restore path engages without this check) does `deactivate` clear it.
+        guard registry.plugin(partner: live.partner, method: live.method, session: session.source) != nil else {
+            let disabled = Self.unservedState
+            deactivate(itemId, disabled)
             throw PurseCheckoutError.methodDisabled(itemId: itemId, disabled: disabled)
         }
         splitter.setPrimary(live)
@@ -707,8 +745,10 @@ public final class PurseHeadlessCheckout: ObservableObject {
         }
     }
 
-    /// Draw a tokenized secondary instrument into the split. See
-    /// ``PursePaymentSplitter/takeSplit(_:requestedAmount:)`` for the refusal rules.
+    /// Draw a tokenized secondary instrument into the split. A fractionable gift card (take policy
+    /// `none`) needs `amount` and throws `INVALID_TAKE_AMOUNT` without one; a `max` card ignores it
+    /// and draws the most it can. See ``PursePaymentSplitter/takeSplit(_:requestedAmount:)`` for the
+    /// refusal rules.
     public func applySecondary(_ token: SecondaryToken, amount: Decimal? = nil) throws {
         try splitter.takeSplit(token, requestedAmount: amount)
         postMonitoring(.secondaryTokenTake, .info, monitoringPayload([
@@ -726,11 +766,10 @@ public final class PurseHeadlessCheckout: ObservableObject {
     public func applySecondary(_ token: SavedSecondaryToken, amount: Decimal? = nil) throws {
         let current = savedSecondaryTokens.first { $0.id == token.id } ?? token
 
+        // SDK-12583 #18: web's METHOD_DISABLED, the state saying why. FAILED_TO_INIT_SECONDARY_TOKEN
+        // stays for a card the shopper tokenizes during the session.
         if let disabled = current.disabled {
-            throw PurseCheckoutError.secondaryTokenizationFailed(
-                "saved token \(current.id) is disabled (\(disabled.code.rawValue))",
-                .failedToInitSecondaryToken
-            )
+            throw PurseCheckoutError.methodDisabled(itemId: current.id, disabled: disabled)
         }
         guard current.balanceResolved else {
             throw PurseCheckoutError.secondaryTokenizationFailed(
@@ -1143,9 +1182,12 @@ public final class PurseHeadlessCheckout: ObservableObject {
         publishItems()
 
         remainingAmountToPay = splitter.primaryReach
-        amountSplit = splitter.splits
         // First: an amount-bound item it rebuilds is unfulfilled until it prepares again.
         notifyAmountUpdate()
+        // After `notifyAmountUpdate`, like `isPaymentFulfilled`, and from the same "form incomplete"
+        // signal: an item that never reported one (a redirection method) is in.
+        let unfilledPrimary = splitter.primaryMethod.flatMap { fulfilledByItem[$0.id] == false ? $0.id : nil }
+        amountSplit = splitter.splits.filter { $0.source.id != unfilledPrimary }
         let fulfilled = splitter.fulfilled && unfulfilledItemId == nil
         if fulfilled != isPaymentFulfilled {
             postMonitoring(.paymentFulfilled, .info, monitoringPayload(["isFulfilled": .bool(fulfilled)]))
@@ -1245,11 +1287,17 @@ public final class PurseHeadlessCheckout: ObservableObject {
 
     static let maxReasonLength = 200
 
+    /// Console warnings for calls the checkout ignores rather than refuses — web's `console.warn`.
+    static let logger = Logger(subsystem: "eu.purse.checkout", category: "PurseHeadlessCheckout")
+
     /// Web's answer to an item no plugin serves (an unknown template, an unlinked product): fatal
-    /// at engagement, out of the split and refused for the rest of the session.
+    /// at engagement, out of the split and refused for the rest of the session. `selectPrimary`
+    /// applies it at engagement; this is the same answer at mount and at submit.
     private func deactivateUnserved(_ itemId: String) {
-        deactivate(itemId, .partnerUIFatalError(reason: "no plugin serves this method"))
+        deactivate(itemId, Self.unservedState)
     }
+
+    private static let unservedState = DisabledState.partnerUIFatalError(reason: "no plugin serves this method")
 
     /// Web's `fatalError` → `clearSplit` + `deactivateMop`.
     private func deactivate(_ itemId: String, _ state: DisabledState) {
@@ -1470,12 +1518,22 @@ public final class PurseHeadlessCheckout: ObservableObject {
     /// Decide whether `method`'s fresh card should be saved at `/validate`, optionally under `name`
     /// — web's `method.register(value, {name})`. The label must match web's `^[a-zA-Z0-9\s]{1,25}$`
     /// and be unique across saved tokens.
+    ///
+    /// On a method whose `save_token_mode` forbids saving, the call is ignored, as on web: a warning
+    /// is logged and a WARNING `HEADLESS_CHECKOUT_METHOD_REGISTER` event carries
+    /// `METHOD_NOT_REGISTERABLE`. Nothing is thrown (SDK-12583 #28).
     public func register(_ method: PrimaryMethod, registered: Bool = true, name: String? = nil) throws {
         guard method.canBeRegistered else {
-            throw PurseCheckoutError.walletOperationFailed(
-                "\(method.id) cannot be registered (save_token_mode=\(method.saveTokenMode))",
-                .methodNotRegisterable
+            Self.logger.warning(
+                "[METHOD_NOT_REGISTERABLE] register ignored for \(method.id, privacy: .public): save_token_mode=\(String(describing: method.saveTokenMode), privacy: .public)"
             )
+            // No `saveToken`: no decision was made, and an opt-in metric must not count one.
+            postMonitoring(.methodRegister, .warning, monitoringPayload([
+                "partner": .string(method.partner.wireValue),
+                "method": .string(method.method.wireValue),
+                "code": .string(PurseErrorCode.methodNotRegisterable.rawValue)
+            ]))
+            return
         }
         if let name { try validateTokenLabel(name, excludingTokenId: nil) }
         registrationByMethod[method.id] = RegistrationState(

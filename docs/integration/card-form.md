@@ -47,3 +47,23 @@ let outcome = try await checkout.presentRedirectIfNeeded(for: result, using: pre
 
 Calling `submitPayment()` without `card.submit()` fails with "client-side validation failed …
 tokenize the card form first".
+
+## After the process is killed, the card is typed again
+
+`CheckoutSavedState` and `PurseHeadlessCheckout.restore` bring back the session, the selected primary,
+the applied gift cards and the save decisions. They do not bring back what the shopper typed: the
+card fields are Secure Fields views, they keep nothing outside the process, and a restored checkout
+builds a new, empty form. A card form starts invalid, so the restored checkout is not fulfilled
+until the shopper types the card again. Web behaves the same way after a page reload.
+
+## A second tap on Pay does nothing
+
+While a payment is in flight, `element.submit()` returns the attempt already running: no second
+`/validate`, no error and no second `PaymentOutcome`. The same holds for every surface (card,
+redirection, Apple Pay, PayPal, Klarna), and it matches web. There is exactly one outcome per
+attempt.
+
+Only `checkout.submitPayment()` refuses, with `SUBMIT_BLOCKED`, when it is called while a payment is
+being submitted, has been submitted, or the session has ended. `card.submit()`, which only tokenizes,
+throws if a tokenization is already running, because it hands the tokenization back to its caller.
+Disable your Pay button while either call is running.

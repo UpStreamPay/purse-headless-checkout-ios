@@ -75,7 +75,7 @@ struct MonitoringPrivacyTests {
 
         let method = try #require(checkout.secondaryMethods.first)
         let token = try await checkout.getSecondaryToken(method: method, pan: Self.pan, cvv: "123")
-        try checkout.applySecondary(token)
+        try checkout.applySecondary(token, amount: token.balance)
         checkout.removeSecondary(token)
 
         // `teardown()` posts PAGE_UNLOAD and flushes.
@@ -166,7 +166,7 @@ struct MonitoringPrivacyTests {
 
         let method = try #require(checkout.secondaryMethods.first)
         let token = try await checkout.getSecondaryToken(method: method, pan: Self.pan, cvv: "123")
-        try checkout.applySecondary(token)
+        try checkout.applySecondary(token, amount: token.balance)
 
         let card = try #require(checkout.paymentMethods.first { $0.id == "purse-creditcard" })
         let disabled = try #require(card.disabled)

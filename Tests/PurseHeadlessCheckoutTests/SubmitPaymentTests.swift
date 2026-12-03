@@ -346,17 +346,18 @@ struct SubmitPaymentTests {
     @Test func aMissingPluginIsNamed() async throws {
         StubURLProtocol.reset(host: Self.host)
         // Built-ins stripped so the method resolves to nothing, as when a merchant never links the
-        // partner product a session offers.
-        let empty = PluginRegistry()
-        empty.reset()
+        // partner product a session offers. Stripped *after* engaging: since SDK-12583 #44
+        // `setPrimary` refuses an unserved method itself, so this pins the submit-time backstop.
+        let registry = PluginRegistry()
         let checkout = try PurseHeadlessCheckout(
             widgetData: TestSessions.widgetData(
                 paymentSession: TestSessions.paymentSession(amount: 100)
             ),
-            registry: empty,
+            registry: registry,
             urlSession: StubURLProtocol.session()
         )
         try selectCard(checkout)
+        registry.reset()
 
         do {
             _ = try await checkout.submitPayment()
