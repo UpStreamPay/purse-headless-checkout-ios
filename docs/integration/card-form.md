@@ -50,6 +50,15 @@ let outcome = try await checkout.presentRedirectIfNeeded(for: result, using: pre
 Calling `submitPayment()` without `card.submit()` fails with "client-side validation failed …
 tokenize the card form first".
 
+Some PSPs run their own 3-D Secure step (web's `vaultExtras.external3DS`, SDK-12710):
+`submitPayment()` runs the part before `/validate` (`/3ds/init` and a hidden device-data
+collection), and `presentRedirectIfNeeded` the part after it — Lyra's `KrAuthenticate`, axepta's or
+Cybersource's challenge, in a sheet presented from your presenter's view controller — before
+`redirection.url`. Past such a step `/validate`'s answer settles nothing: confirm from your backend,
+whatever `presentRedirectIfNeeded` returns. The payment element ends such an attempt as
+`.returnedFromRedirect`, even when your `onRedirection` hook takes the redirection over or throws,
+or when it has no presenter.
+
 ## After the process is killed, the card is typed again
 
 `CheckoutSavedState` and `PurseHeadlessCheckout.restore` bring back the session, the selected primary,
