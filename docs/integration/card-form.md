@@ -81,6 +81,7 @@ the attempt at once on the `/validate` answer, as web's submit resolves without 
 | pending: `WAITING`, `UNCERTAIN` | `.returnedFromRedirect(url: nil)` |
 
 `onRequiresAction()` comes first, then the outcome. A pending answer is never `.canceled` or
-`.failed`: the validation is spent. Confirm it from your backend once the shopper is back from your
-page. A hook that throws opens nothing and ends the attempt as `.failed`; one that returns `false`
+`.failed`: the validation is spent. That outcome arrives as the shopper **leaves** for your page, not
+when they come back: confirm it from your backend once your page returns, or it will still read as
+pending. A hook that throws opens nothing and ends the attempt as `.failed`; one that returns `false`
 lets the presenter open the page as usual.
