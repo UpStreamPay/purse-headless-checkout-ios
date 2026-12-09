@@ -212,7 +212,8 @@ public struct PurseCheckoutHooks: Sendable {
     /// one is yours. `false` lets the SDK proceed. Consulted whether or not the element has a
     /// presenter. Throwing opens nothing, reports `CLIENT_HOOK_ERROR`, and ends an element's
     /// attempt on the answer the same way, since the validation is spent;
-    /// `presentRedirectIfNeeded(for:using:)` rethrows it as `hookFailed`.
+    /// `presentRedirectIfNeeded(for:using:)` rethrows it as `hookFailed`. Only a cancellation of the
+    /// calling task itself ends silently (`CancellationError`, nothing reported).
     public let onRedirection: (@Sendable (RedirectAction) async throws -> Bool)?
 
     public init(

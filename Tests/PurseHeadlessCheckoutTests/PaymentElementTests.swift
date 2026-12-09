@@ -648,13 +648,40 @@ struct PaymentElementTests {
         }
     }
 
-    @Test func aCancelledHookReportsNothing() async throws {
+    /// A `CancellationError` from inside the hook, the task itself still running, is a throw like
+    /// any other: the attempt ends on the answer, never left without an outcome.
+    @Test func aCancellationInsideTheHookIsAThrow() async throws {
         stubValidate(Self.withRedirect)
         let checkout = try makeCheckout(hooks: PurseCheckoutHooks(onRedirection: { _ in throw CancellationError() }))
         let spy = Spy()
 
         let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy, redirect: SpyPresenter())
         await element.submit().value
+        await Task.yield()
+
+        guard case .returnedFromRedirect(nil) = try #require(spy.outcomes.first) else {
+            Issue.record("expected the pending answer, got \(spy.outcomes)")
+            return
+        }
+    }
+
+    /// The submit task cancelled while the hook waits: nobody is left to tell.
+    @Test func aCancelledSubmitReportsNothing() async throws {
+        stubValidate(Self.withRedirect)
+        let calls = HookCalls()
+        let checkout = try makeCheckout(hooks: PurseCheckoutHooks(onRedirection: { _ in
+            calls.hit()
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            return true
+        }))
+        let spy = Spy()
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy, redirect: SpyPresenter())
+        let task = element.submit()
+        for _ in 0..<400 where calls.count == 0 { try await Task.sleep(nanoseconds: 5_000_000) }
+        #expect(calls.count == 1)
+        task.cancel()
+        await task.value
         await Task.yield()
 
         #expect(spy.outcomes.isEmpty)

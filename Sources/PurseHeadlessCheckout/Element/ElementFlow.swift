@@ -144,7 +144,7 @@ enum ElementFlow {
     private static func askHook(_ action: RedirectAction, checkout: PurseHeadlessCheckout) async -> HookAnswer {
         do {
             return try await checkout.offerToHook(action) ? .took : .declined
-        } catch is CancellationError {
+        } catch is CancellationError where Task.isCancelled {
             return .cancelled
         } catch {
             return .threw

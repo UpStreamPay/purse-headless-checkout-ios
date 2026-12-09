@@ -498,7 +498,8 @@ public final class PurseHeadlessCheckout: ObservableObject {
 
     /// Offer `action` to the `onRedirection` hook: `true` when it took the redirect over (logged as
     /// delegated), `false` when there is no hook or it declined. A throwing hook sends the shopper
-    /// nowhere: `CLIENT_HOOK_ERROR` reports it, and it is rethrown as `hookFailed`.
+    /// nowhere: `CLIENT_HOOK_ERROR` reports it, and it is rethrown as `hookFailed` — unless the
+    /// calling task itself was cancelled, which rethrows `CancellationError` and reports nothing.
     ///
     /// Every exit is logged once, here or in ``presentToShopper(_:using:)``: the response's own
     /// redirect and the session's success/failure fallback (a refused payment included) both come
@@ -512,8 +513,10 @@ public final class PurseHeadlessCheckout: ObservableObject {
                     logRedirection(action, delegated: true)
                     return true
                 }
-            } catch is CancellationError {
-                throw CancellationError()  // a cancelled task is not a failed hook
+            } catch is CancellationError where Task.isCancelled {
+                // Our own task cancelled: rethrown. A cancellation inside the hook (a child task it
+                // cancelled, a sheet it dismissed) is a failed hook like any other throw.
+                throw CancellationError()
             } catch {
                 await eventBus.post(.clientHookError, .error, monitoringPayload([
                     "hook": .string("onRedirection"), "message": .string(error.localizedDescription)
