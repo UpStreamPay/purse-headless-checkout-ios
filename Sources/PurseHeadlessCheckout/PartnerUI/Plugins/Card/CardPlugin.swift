@@ -1,5 +1,5 @@
 // Web: packages/partner-ui/src/plugins/vaults/purse/creditcard + generics/hostedfields
-// Same: token from the vault into /validate with `partner_data.browser`; saved token + CVV-only token side by side; no /init (`skipInit`) except for cybersource (`vaultExtras.skipInit: false`).
+// Same: token from the vault into /validate with `partner_data.browser`; saved token + CVV-only token side by side; no /init (`skipInit`) except for cybersource (`vaultExtras.skipInit: false`); the PSP's `external3DS.preValidate` (`/3ds/init` + device-data collection, `utils.ts` `handleExternal3ds`) on a session without Purse 3DS.
 // Differs: cybersource's /init runs inside `preValidation`, not at `onSessionSet` (nothing about rendering depends on it — Secure Fields tokenizes independently); a skipped /init omits `step_id` where web sends `null`, as Android does.
 
 import Combine
@@ -26,9 +26,16 @@ public struct CardPlugin: PartnerUIPlugin {
 
     public let partner: Partner
     public let method: PaymentMethod = .creditCard
+    /// Where a PSP's device-data collection runs; a fake in tests.
+    private let makeRunner: @MainActor @Sendable () -> (any ThreeDSRunner)?
 
     public init(partner: Partner) {
+        self.init(partner: partner, makeRunner: { WebKitThreeDSRunner() })
+    }
+
+    init(partner: Partner, makeRunner: @escaping @MainActor @Sendable () -> (any ThreeDSRunner)?) {
         self.partner = partner
+        self.makeRunner = makeRunner
     }
 
     /// The headless half of web's `validateUi`. The coordinator refuses to tokenize an invalid
@@ -49,7 +56,7 @@ public struct CardPlugin: PartnerUIPlugin {
                 "method": .string(method.wireValue),
                 "amount": .number(context.amount.description),
                 "partner_data": .object(partnerData),
-                "payment_data": .object(["vault_vendor": .string(Self.vaultVendor)]),
+                "payment_data": .object(initPaymentData(context.token)),
                 "payment_preferences": .object([:]),
             ])
             stepId = try parseInit(initResponse)
@@ -68,7 +75,7 @@ public struct CardPlugin: PartnerUIPlugin {
                 paymentData["vault_vendor_token_id"] = .string(cvvVaultToken)
             }
 
-            return ItemPayload(
+            let item = ItemPayload(
                 partner: partner,
                 method: method,
                 amount: context.amount,
@@ -76,6 +83,7 @@ public struct CardPlugin: PartnerUIPlugin {
                 paymentData: paymentData,
                 partnerData: partnerData
             )
+            return try await withExternal3DS(item, context: context, hasVaultToken: token.requiresCVV)
         }
 
         guard let vaultVendorTokenId = context.collected[Collected.token]?.stringValue else {
@@ -92,7 +100,7 @@ public struct CardPlugin: PartnerUIPlugin {
             card["selected_network"] = .string(network)
         }
 
-        return ItemPayload(
+        let item = ItemPayload(
             partner: partner,
             method: method,
             amount: context.amount,
@@ -104,6 +112,61 @@ public struct CardPlugin: PartnerUIPlugin {
             ],
             partnerData: partnerData
         )
+        return try await withExternal3DS(item, context: context, hasVaultToken: true)
+    }
+
+    /// Web's `handleExternal3ds` with the PSP's `vaultExtras` (SDK-12710), for an item carrying a
+    /// fresh vault token (`hasVaultToken`): when the PSP has a device-data collection and the
+    /// session leaves 3-D Secure to the PSP (not Purse, see ``ThreeDSSettings/isPurseHosted``),
+    /// `POST /3ds/init` with the item, run the PSP's collection, then send `/validate` with its
+    /// result as `partner_data.session` and without `vault_vendor_token_id` — `/3ds/init` already
+    /// took the token. Without the call, payline refuses the payment (`BAD_REQUEST`) and worldpay
+    /// declines it (SDK-12584).
+    ///
+    /// `/3ds/init` gets the item without a step, as on web (cybersource answers 400 to one); a
+    /// `/validate` that names a step then names `/3ds/init`'s, since naming `/init`'s answers 412.
+    /// A failed `/3ds/init` fails the attempt before `/validate`. A collection that finds nothing —
+    /// no frame, a timeout, no message — still sends `/validate`, with `session: null`.
+    private func withExternal3DS(_ item: ItemPayload, context: PartnerUIContext, hasVaultToken: Bool) async throws -> ItemPayload {
+        guard hasVaultToken, context.session.threeDSSettings?.isPurseHosted != true,
+              let fingerprint = External3DSRegistry.forPartner(partner.wireValue)?.fingerprint
+        else { return item }
+
+        var body = item.toJSON().objectValue ?? [:]
+        body["step_id"] = nil
+        let initResult = try await context.api.init3DS(body)
+        let session = await Self.collect(fingerprint, initResult: initResult, makeRunner: makeRunner)
+
+        var paymentData = item.paymentData
+        paymentData["vault_vendor_token_id"] = nil
+        var partnerData = item.partnerData
+        partnerData["session"] = session.map(JSONValue.string) ?? .null
+        return ItemPayload(
+            partner: item.partner,
+            method: item.method,
+            amount: item.amount,
+            stepId: item.stepId.map { initResult.stepId ?? $0 },
+            paymentData: paymentData,
+            partnerData: partnerData,
+            order: item.order,
+            paymentPreferences: item.paymentPreferences
+        )
+    }
+
+    @MainActor
+    private static func collect(
+        _ fingerprint: Fingerprint,
+        initResult: Init3DSResult,
+        makeRunner: @MainActor @Sendable () -> (any ThreeDSRunner)?
+    ) async -> String? {
+        await fingerprint.collect(initResult, runner: makeRunner())
+    }
+
+    /// Web's hosted-fields `/init` `payment_data`: the vault vendor, and a saved card's token.
+    private func initPaymentData(_ token: PayToken?) -> [String: JSONValue] {
+        var paymentData: [String: JSONValue] = ["vault_vendor": .string(Self.vaultVendor)]
+        if let token { paymentData["token"] = .string(token.value) }
+        return paymentData
     }
 
     /// `/init`'s `step_id`, or a throw when the init was refused.

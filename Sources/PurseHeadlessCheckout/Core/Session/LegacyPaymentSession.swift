@@ -16,6 +16,9 @@ public struct LegacyPaymentSession: Sendable, Equatable {
     public let redirection: String?
     public let protocols: [Partner: [PaymentMethod: MethodEntry]]
     public let vault: SessionVault?
+    /// `widget.data`'s `three_ds_settings`, carried next to `payment_session` and merged in by
+    /// ``SessionCodec`` as web's `session-utils` does. `nil` when the session has none.
+    public internal(set) var threeDSSettings: ThreeDSSettings?
 
     public init(
         id: String,
@@ -27,7 +30,8 @@ public struct LegacyPaymentSession: Sendable, Equatable {
         failure: String?,
         redirection: String?,
         protocols: [Partner: [PaymentMethod: MethodEntry]],
-        vault: SessionVault?
+        vault: SessionVault?,
+        threeDSSettings: ThreeDSSettings? = nil
     ) {
         self.id = id
         self.amount = amount
@@ -39,7 +43,25 @@ public struct LegacyPaymentSession: Sendable, Equatable {
         self.redirection = redirection
         self.protocols = protocols
         self.vault = vault
+        self.threeDSSettings = threeDSSettings
     }
+}
+
+/// Who runs 3-D Secure for the session's cards: Purse itself (``isPurseHosted``, e.g. `NETCETERA`)
+/// or the PSP (`PARTNER`). Web's `three_ds_settings`; read by the card to choose between Purse 3DS
+/// and the PSP's own 3-D Secure step (`vaultExtras.external3DS`).
+public struct ThreeDSSettings: Sendable, Equatable {
+    public let vendor: String?
+
+    public init(vendor: String?) {
+        self.vendor = vendor
+    }
+
+    /// Web's `isPurseThreeDS`: a vendor Purse hosts, so the PSP's 3DS step must not run.
+    public var isPurseHosted: Bool { vendor.map(Self.purseHostedVendors.contains) ?? false }
+
+    /// Web's `PURSE_HOSTED_3DS_VENDORS` (`partner-ui/src/plugins/vaults/purse/creditcard/threeDS.ts`).
+    private static let purseHostedVendors: Set<String> = ["NETCETERA"]
 }
 
 public struct MethodEntry: Sendable, Equatable {
