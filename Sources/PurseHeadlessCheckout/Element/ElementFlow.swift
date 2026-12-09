@@ -1,6 +1,6 @@
 // Web: none — web navigates the page and never sees the answer come back.
 // Same: `/validate`, then web's `manageRedirection` on the answer.
-// Differs: smaller than Android's `PaymentCoordinator.capture` — `presentRedirectIfNeeded` already does what Android's `RedirectDispatcher`/`shouldFollow` do. Behind Purse's confirmation page the attempt always concludes on the `/validate` answer, as on Android: `.completed` when final, `.returnedFromRedirect` when pending.
+// Differs: smaller than Android's `PaymentCoordinator.capture` — `presentRedirectIfNeeded` already does what Android's `RedirectDispatcher`/`shouldFollow` do, and runs a card PSP's 3-D Secure step (Android's `beforeRedirection`). Behind Purse's confirmation page the attempt always concludes on the `/validate` answer, as on Android: `.completed` when final, `.returnedFromRedirect` when pending — unless a PSP step ran past it: `.returnedFromRedirect` always.
 
 import Foundation
 
@@ -25,6 +25,25 @@ enum ElementFlow {
         // Read before the redirect is followed — after that the URL stops being ours to inspect.
         if let paymentId = result.redirection?.url?.widgetConfirmationPaymentId {
             listener.onPaymentId(paymentId)
+        }
+
+        // A card PSP's own 3-D Secure step past `/validate` (SDK-12710): the answer predates the
+        // authentication, so however the step and the redirection after it end, the attempt ends as
+        // `.returnedFromRedirect` — never `.completed` on that answer, never `.canceled`. Without a
+        // presenter the caller follows `pendingRedirect(for:)` itself, as for any redirect.
+        if checkout.externalThreeDSPrimary(after: result) != nil, let presenter {
+            host.dispatch(.redirect)
+            listener.onRequiresAction()
+            do {
+                if case let .returned(url)? = try await checkout.presentRedirectIfNeeded(for: result, using: presenter) {
+                    listener.onOutcome(.returnedFromRedirect(url: url))
+                } else {
+                    listener.onOutcome(.returnedFromRedirect(url: nil))
+                }
+            } catch {
+                listener.onOutcome(isHookFailure(error) ? .failed(error.asPurseError()) : .returnedFromRedirect(url: nil))
+            }
+            return
         }
 
         // Purse's own confirmation page (`/client-sessions/{id}/redirection`): a page after the
