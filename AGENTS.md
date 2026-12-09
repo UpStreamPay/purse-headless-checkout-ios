@@ -170,7 +170,9 @@ later test reusing the same tuple, so call `await InitGuard.shared.reset()` befo
 Only **redirect-based** flows are in scope, redirect-based 3-D Secure included — it is an ordinary
 redirection and gets no special path. A PSP that requires its own **embedded** 3-D Secure SDK (a
 challenge rendered in-process) needs a partner plugin of its own; do not try to bend the redirect
-presenter into one.
+presenter into one. The Purse-vault card's PSP 3-D Secure step (web's `vaultExtras.external3DS`,
+SDK-12710) follows that rule: it lives in `PartnerUI/Plugins/Card/ThreeDS`, with a hidden web view of
+its own and a sheet of its own, and only the redirection after it goes through the presenter.
 
 `RedirectPolicy` is a security boundary, not a convenience:
 

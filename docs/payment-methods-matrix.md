@@ -41,7 +41,7 @@ pair. See `ApplePayVariant` and the Apple Pay row below.
 | Card, PSP-hosted fields without a vault: aci, adyen, checkout, dalenys, hipay, ingenico, payline, stripe, worldpay `creditcard` | ✅ one plugin each | ❌ `NoPluginRegistered` | ❌ same | By design: native SDKs only pay cards through the Purse vault. |
 | Card, `sdpx` template: sipsv2, sogenactif, mercanet | ✅ | ❌ | ❌ | |
 | Card, `lyra` template: lyra, payzen, sogecommerce, systempay, scellius | ✅ Krypton form | ❌ | ❌ | |
-| Card, external 3DS extras: payline, centralpay, axepta, worldpay, lyra family | ✅ via `vaultExtras` | ❌ | ❌ | Neither native SDK has a `vaultExtras` equivalent. |
+| Card, external 3DS extras: payline, centralpay, axepta, worldpay, cybersource, lyra family | ✅ via `vaultExtras` | ✅ `threeds/` | ✅ `PartnerUI/Plugins/Card/ThreeDS` | SDK-12710. A hidden web view for the collection before `/validate`, a sheet of its own for the step after it; no popup mode. |
 | Any `creditcard` with `integration_mode = redirection` (e.g. ACI) | ✅ | ✅ generic redirection | ✅ generic redirection | |
 
 ### Wallets and x-pays
