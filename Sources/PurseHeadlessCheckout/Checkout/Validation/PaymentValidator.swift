@@ -209,7 +209,10 @@ public struct PurseCheckoutHooks: Sendable {
     /// element ends the attempt at once on the `/validate` answer, as web's submit resolves without
     /// waiting for its `redirectionHandler` — `.completed` when final, `.returnedFromRedirect(url: nil)`
     /// while pending (`WAITING`, `UNCERTAIN`), never `.canceled` or `.failed`. Confirming a pending
-    /// one is yours. `false` lets the SDK proceed.
+    /// one is yours. `false` lets the SDK proceed. Consulted whether or not the element has a
+    /// presenter. Throwing opens nothing, reports `CLIENT_HOOK_ERROR`, and ends an element's
+    /// attempt on the answer the same way, since the validation is spent;
+    /// `presentRedirectIfNeeded(for:using:)` rethrows it as `hookFailed`.
     public let onRedirection: (@Sendable (RedirectAction) async throws -> Bool)?
 
     public init(

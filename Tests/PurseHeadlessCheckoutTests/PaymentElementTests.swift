@@ -559,6 +559,111 @@ struct PaymentElementTests {
         }
     }
 
+    private struct HookError: Error {}
+
+    private final class HookCalls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        func hit() { lock.lock(); value += 1; lock.unlock() }
+        var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+    }
+
+    /// SDK-12826: a throwing hook opens nothing and the validation is spent, so the attempt ends on
+    /// the answer, as on Android and web — never `.failed`, whose retry the checkout would refuse.
+    @Test func aThrowingHookEndsOnThePendingAnswer() async throws {
+        stubValidate(Self.withRedirect)
+        let checkout = try makeCheckout(hooks: PurseCheckoutHooks(onRedirection: { _ in throw HookError() }))
+        let spy = Spy()
+        let presenter = SpyPresenter()
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy, redirect: presenter)
+        await element.submit().value
+        await Task.yield()
+
+        #expect(presenter.presented.isEmpty)
+        #expect(spy.requiresAction == 0)
+        #expect(spy.outcomes.count == 1)
+        guard case let .returnedFromRedirect(url) = try #require(spy.outcomes.first) else {
+            Issue.record("a throwing hook never fails a spent validation — got \(spy.outcomes)")
+            return
+        }
+        #expect(url == nil)
+    }
+
+    @Test func aThrowingHookBehindTheConfirmationPageKeepsTheSettledAnswer() async throws {
+        stubValidateBehindConfirmation("SUCCESS")
+        let checkout = try makeCheckout(hooks: PurseCheckoutHooks(onRedirection: { _ in throw HookError() }))
+        let spy = Spy()
+        let presenter = SpyPresenter()
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy, redirect: presenter)
+        await element.submit().value
+        await Task.yield()
+
+        #expect(presenter.presented.isEmpty)
+        #expect(spy.outcomes.count == 1)
+        #expect(spy.outcomes.first?.isSuccess == true)
+    }
+
+    /// SDK-12826: with no presenter the hook is still the merchant's way to take a redirect over,
+    /// as on Android with no launcher wired.
+    @Test(arguments: ["WAITING", "SUCCESS"])
+    func theHookIsConsultedWithoutAPresenter(_ status: String) async throws {
+        stubValidate(#"{"global_status":"\#(status)","results":[],"redirection":{"url":"https://acs.bank.example/3ds"}}"#)
+        let calls = HookCalls()
+        let checkout = try makeCheckout(hooks: PurseCheckoutHooks(onRedirection: { _ in calls.hit(); return true }))
+        let spy = Spy()
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy)
+        await element.submit().value
+        await Task.yield()
+
+        #expect(calls.count == 1)
+        #expect(spy.requiresAction == 1)
+        #expect(spy.outcomes.count == 1)
+        switch try #require(spy.outcomes.first) {
+        case .completed: #expect(status == "SUCCESS")
+        case let .returnedFromRedirect(url): #expect(status == "WAITING" && url == nil)
+        default: Issue.record("expected the answer, got \(spy.outcomes)")
+        }
+    }
+
+    /// SDK-12826: no presenter and no hook to take it, a pending redirect is opened by nobody — and
+    /// is never a `.completed` with WAITING, which reads as a refusal.
+    @Test func aPendingRedirectNobodyOpensIsNeverACompletion() async throws {
+        stubValidate(Self.withRedirect)
+        let checkout = try makeCheckout()
+        let spy = Spy()
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy)
+        await element.submit().value
+
+        #expect(spy.requiresAction == 0)
+        guard case let .returnedFromRedirect(url) = try #require(spy.outcomes.first) else {
+            Issue.record("a pending answer is never settled here — got \(spy.outcomes)")
+            return
+        }
+        #expect(url == nil)
+    }
+
+    @Test func theHookIsConsultedForTheConfirmationPageWithoutAPresenter() async throws {
+        stubValidateBehindConfirmation("WAITING")
+        let calls = HookCalls()
+        let checkout = try makeCheckout(hooks: PurseCheckoutHooks(onRedirection: { _ in calls.hit(); return true }))
+        let spy = Spy()
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy)
+        await element.submit().value
+        await Task.yield()
+
+        #expect(calls.count == 1)
+        #expect(spy.requiresAction == 1)
+        guard case .returnedFromRedirect(nil) = try #require(spy.outcomes.first) else {
+            Issue.record("expected a return without URL, got \(spy.outcomes)")
+            return
+        }
+    }
+
     /// SDK-12583 #12, for a merchant who follows redirects itself: after a final answer the
     /// confirmation page is not handed back as a redirect to confirm, and nothing is opened. A
     /// pending answer still hands it back.
@@ -597,23 +702,6 @@ struct PaymentElementTests {
             Issue.record("expected a cancel, got \(spy.outcomes)")
             return
         }
-    }
-
-    /// With no presenter the redirect is the caller's to follow, so the API's answer is the outcome
-    /// — not a failure, and nothing is opened.
-    @Test func aRedirectWithNoPresenterCompletesAndOpensNothing() async throws {
-        stubValidate(Self.withRedirect)
-        let checkout = try makeCheckout()
-        let spy = Spy()
-
-        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy)
-        await element.submit().value
-
-        guard case .completed = try #require(spy.outcomes.first) else {
-            Issue.record("expected a completion, got \(spy.outcomes)")
-            return
-        }
-        #expect(spy.requiresAction == 0)
     }
 
     @Test func thePaymentIdIsReadFromTheWidgetConfirmationJWT() async throws {
