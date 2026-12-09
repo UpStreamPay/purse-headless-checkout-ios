@@ -82,10 +82,11 @@ the attempt at once on the `/validate` answer, as web's submit resolves without 
 | final: `SUCCESS`, `FAILED`, `ERROR` | `.completed(result)` |
 | pending: `WAITING`, `UNCERTAIN` | `.returnedFromRedirect(url: nil)` |
 
-`onRequiresAction()` comes first, then the outcome. A pending answer is never `.canceled` or
-`.failed`: the validation is spent. That outcome arrives as the shopper **leaves** for your page, not
-when they come back: confirm it from your backend once your page returns, or it will still read as
-pending. The hook is consulted with or without a presenter. A hook that throws opens nothing,
+`onRequiresAction()` comes first (not for the session's success/failure page, which is only shown),
+then the outcome. A pending answer is never `.canceled` or
+`.failed`: the validation is spent. That outcome arrives as soon as your hook returns `true`, not when the
+shopper comes back from your page: confirm it from your backend once your page returns, or it will
+still read as pending. The hook is consulted with or without a presenter. A hook that throws opens nothing,
 reports `HEADLESS_CHECKOUT_CLIENT_HOOK_ERROR` to monitoring and ends the attempt the same way: the
 session is spent, and a `.failed` would invite a retry the checkout refuses. One that returns `false`
 lets the presenter open the page as usual.
