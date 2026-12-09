@@ -35,6 +35,13 @@ public struct PaymentAPIClient: Sendable {
         }
     }
 
+    /// `POST /3ds/init` — web's `init3DS`: the PSP's 3-D Secure device-data collection for a vault
+    /// card, sent with the `/validate` item (vault token included) before `/validate`. Not guarded
+    /// or retried: like web, a failure ends the attempt before `/validate` is sent.
+    func init3DS(_ payload: [String: JSONValue]) async throws -> Init3DSResult {
+        Init3DSResult(json: try await post("/3ds/init", body: .object(payload)))
+    }
+
     /// `POST /validate` — a JSON *array* of items, one per method being submitted.
     public func validate(_ payload: [JSONValue]) async throws -> JSONValue {
         try await post("/validate", body: .array(payload))

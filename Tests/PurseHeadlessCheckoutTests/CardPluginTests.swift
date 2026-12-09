@@ -139,7 +139,8 @@ struct CardPluginTests {
     /// requirements"), and web stopped sending it.
     @Test func aVaultCardGoesStraightToValidate() async throws {
         stubInit()
-        let payload = try await CardPlugin(partner: .other("worldpay")).preValidation(
+        // On dalenys: worldpay's own 3-D Secure step now sends `/3ds/init` first (ExternalThreeDSTests).
+        let payload = try await CardPlugin(partner: .other("dalenys")).preValidation(
             context(collected: [CardPlugin.Collected.token: "t"])
         )
         #expect(!initCalled())
