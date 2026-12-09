@@ -17,10 +17,14 @@ public enum PaymentOutcome {
     /// ``returnedFromRedirect(url:)`` instead, never as ``canceled`` or ``failed(_:)``.
     case completed(ValidationResult)
 
-    /// The shopper came back from a redirect. **Not** an outcome: the final redirect is built
-    /// server-side and can land on a URL this client cannot read. Confirm from your backend.
-    /// `url` is `nil` when the presenter could not see it, and when the `onRedirection` hook took a
-    /// redirect over while the answer was pending: reported at once, the shopper being on your page.
+    /// The shopper came back from a redirect, or the payment is pending with no return to wait
+    /// for. **Not** an outcome: the final redirect is built server-side and can land on a URL this
+    /// client cannot read. Confirm from your backend.
+    ///
+    /// `url` is `nil` when the presenter could not see it, and in every case where the SDK opened
+    /// nothing while the answer was pending (`WAITING`, `UNCERTAIN`): the `onRedirection` hook took
+    /// the redirect over (reported as soon as it returns), the hook threw, or the element has no
+    /// presenter and no hook took it. In the last two the redirect was never shown.
     case returnedFromRedirect(url: URL?)
 
     case canceled

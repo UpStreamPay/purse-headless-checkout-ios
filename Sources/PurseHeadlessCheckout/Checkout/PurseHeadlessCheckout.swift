@@ -512,6 +512,8 @@ public final class PurseHeadlessCheckout: ObservableObject {
                     logRedirection(action, delegated: true)
                     return true
                 }
+            } catch is CancellationError {
+                throw CancellationError()  // a cancelled task is not a failed hook
             } catch {
                 await eventBus.post(.clientHookError, .error, monitoringPayload([
                     "hook": .string("onRedirection"), "message": .string(error.localizedDescription)

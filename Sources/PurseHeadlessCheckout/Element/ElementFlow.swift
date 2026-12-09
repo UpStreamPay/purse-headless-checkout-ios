@@ -61,6 +61,8 @@ enum ElementFlow {
         case .threw:
             listener.onOutcome(concluded(on: result, cameBackOn: nil))
             return
+        case .cancelled:
+            return  // the task is gone: nobody is left to tell
         case .declined:
             break
         }
@@ -112,6 +114,8 @@ enum ElementFlow {
             listener.onRequiresAction()
         case .threw:
             break
+        case .cancelled:
+            return
         case .declined:
             if let presenter {
                 host.dispatch(.redirect)
@@ -132,7 +136,7 @@ enum ElementFlow {
         result.isFinal ? .completed(result) : .returnedFromRedirect(url: cameBackOn)
     }
 
-    private enum HookAnswer { case took, declined, threw }
+    private enum HookAnswer { case took, declined, threw, cancelled }
 
     /// The `onRedirection` hook's answer for `action`. A throw is already reported to monitoring
     /// (`CLIENT_HOOK_ERROR`) by ``PurseHeadlessCheckout/offerToHook(_:)``.
@@ -140,6 +144,8 @@ enum ElementFlow {
     private static func askHook(_ action: RedirectAction, checkout: PurseHeadlessCheckout) async -> HookAnswer {
         do {
             return try await checkout.offerToHook(action) ? .took : .declined
+        } catch is CancellationError {
+            return .cancelled
         } catch {
             return .threw
         }

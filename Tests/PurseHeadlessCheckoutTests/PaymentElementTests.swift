@@ -628,10 +628,11 @@ struct PaymentElementTests {
         }
     }
 
-    /// SDK-12826: no presenter and no hook to take it, a pending redirect is opened by nobody — and
-    /// is never a `.completed` with WAITING, which reads as a refusal.
-    @Test func aPendingRedirectNobodyOpensIsNeverACompletion() async throws {
-        stubValidate(Self.withRedirect)
+    /// SDK-12826: no presenter and no hook to take it, a redirect is opened by nobody. A final
+    /// answer is the outcome; a pending one is never a `.completed`, which reads as a refusal.
+    @Test(arguments: ["WAITING", "UNCERTAIN", "SUCCESS", "FAILED"])
+    func aRedirectNobodyOpensConcludesOnTheAnswer(_ status: String) async throws {
+        stubValidate(#"{"global_status":"\#(status)","results":[],"redirection":{"url":"https://acs.bank.example/3ds"}}"#)
         let checkout = try makeCheckout()
         let spy = Spy()
 
@@ -639,11 +640,24 @@ struct PaymentElementTests {
         await element.submit().value
 
         #expect(spy.requiresAction == 0)
-        guard case let .returnedFromRedirect(url) = try #require(spy.outcomes.first) else {
-            Issue.record("a pending answer is never settled here — got \(spy.outcomes)")
-            return
+        #expect(spy.outcomes.count == 1)
+        switch try #require(spy.outcomes.first) {
+        case let .completed(result): #expect(result.status.rawValue == status && result.isFinal)
+        case let .returnedFromRedirect(url): #expect(["WAITING", "UNCERTAIN"].contains(status) && url == nil)
+        default: Issue.record("expected the answer, got \(spy.outcomes)")
         }
-        #expect(url == nil)
+    }
+
+    @Test func aCancelledHookReportsNothing() async throws {
+        stubValidate(Self.withRedirect)
+        let checkout = try makeCheckout(hooks: PurseCheckoutHooks(onRedirection: { _ in throw CancellationError() }))
+        let spy = Spy()
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy, redirect: SpyPresenter())
+        await element.submit().value
+        await Task.yield()
+
+        #expect(spy.outcomes.isEmpty)
     }
 
     @Test func theHookIsConsultedForTheConfirmationPageWithoutAPresenter() async throws {
