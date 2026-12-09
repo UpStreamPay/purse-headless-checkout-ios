@@ -1,6 +1,6 @@
 // Web: none — web navigates the page and never sees the answer come back.
 // Same: `/validate`, then web's `manageRedirection` on the answer.
-// Differs: smaller than Android's `PaymentCoordinator.capture` — `presentRedirectIfNeeded` already does what Android's `RedirectDispatcher`/`shouldFollow` do. Behind Purse's confirmation page the attempt always concludes on the `/validate` answer, as on Android: `.completed` when final, `.returnedFromRedirect` when pending.
+// Differs: smaller than Android's `PaymentCoordinator.capture` — `presentRedirectIfNeeded` already does what Android's `RedirectDispatcher`/`shouldFollow` do. Behind Purse's confirmation page, and behind any redirect the `onRedirection` hook takes over, the attempt concludes on the `/validate` answer, as on Android: `.completed` when final, `.returnedFromRedirect` when pending.
 
 import Foundation
 
@@ -60,7 +60,11 @@ enum ElementFlow {
             case .canceled:
                 host.dispatch(.cancelled)
                 listener.onOutcome(.canceled)
-            case nil: listener.onOutcome(.completed(result))  // the `onRedirection` hook took it over
+            case nil:
+                // The `onRedirection` hook took it over: no return comes back here. The attempt ends
+                // on the answer, as on Android and as web's submit resolves without waiting for its
+                // `redirectionHandler` — a pending one is not a refusal (SDK-12826).
+                listener.onOutcome(concluded(on: result, cameBackOn: nil))
             }
         } catch {
             listener.onOutcome(.failed(error.asPurseError()))
@@ -96,7 +100,14 @@ enum ElementFlow {
                 // The page failed to open or load: the answer still stands.
             }
         }
-        listener.onOutcome(result.isFinal ? .completed(result) : .returnedFromRedirect(url: cameBackOn))
+        listener.onOutcome(concluded(on: result, cameBackOn: cameBackOn))
+    }
+
+    /// The outcome of an attempt that ends on the `/validate` answer while a page is still in front
+    /// of the shopper: `.completed` when it is final (`SUCCESS`, `FAILED`, `ERROR`) — a `.completed`
+    /// with any other status reads as a refusal — and `.returnedFromRedirect(url:)` while it is pending.
+    private static func concluded(on result: ValidationResult, cameBackOn: URL?) -> PaymentOutcome {
+        result.isFinal ? .completed(result) : .returnedFromRedirect(url: cameBackOn)
     }
 
     private static func isHookFailure(_ error: any Error) -> Bool {

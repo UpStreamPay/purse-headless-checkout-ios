@@ -530,6 +530,35 @@ struct PaymentElementTests {
         }
     }
 
+    /// SDK-12826: any redirect the `onRedirection` hook takes over ends the attempt at once on the
+    /// `/validate` answer, as on Android and as web's submit resolves. A pending answer (a 3-D Secure
+    /// step, WAITING or UNCERTAIN) is a redirect return with no URL, never a `.completed` that reads
+    /// as a refusal; a final one is the outcome.
+    @Test(arguments: ["WAITING", "UNCERTAIN", "SUCCESS", "FAILED"])
+    func aRedirectTheHookTakesOverConcludesOnTheAnswer(_ status: String) async throws {
+        stubValidate(#"{"global_status":"\#(status)","results":[],"redirection":{"url":"https://acs.bank.example/3ds"}}"#)
+        let checkout = try makeCheckout(hooks: PurseCheckoutHooks(onRedirection: { _ in true }))
+        let spy = Spy()
+        let presenter = SpyPresenter()
+
+        let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy, redirect: presenter)
+        await element.submit().value
+        await Task.yield()
+
+        #expect(presenter.presented.isEmpty)
+        #expect(spy.requiresAction == 1)
+        #expect(spy.outcomes.count == 1)
+        switch try #require(spy.outcomes.first) {
+        case let .completed(result):
+            #expect(["SUCCESS", "FAILED"].contains(status))
+            #expect(result.status.rawValue == status)
+        case let .returnedFromRedirect(url):
+            #expect(["WAITING", "UNCERTAIN"].contains(status))
+            #expect(url == nil)
+        default: Issue.record("a redirect the hook took over is never a cancel or a failure — got \(spy.outcomes)")
+        }
+    }
+
     /// SDK-12583 #12, for a merchant who follows redirects itself: after a final answer the
     /// confirmation page is not handed back as a redirect to confirm, and nothing is opened. A
     /// pending answer still hands it back.

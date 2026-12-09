@@ -205,8 +205,11 @@ public struct PurseCheckoutHooks: Sendable {
     public let onBeforeValidate: (@Sendable ([PaymentSplit]) async throws -> Void)?
     /// After `/validate` answers, before any redirect. Errors are swallowed and reported.
     public let onAfterValidate: (@Sendable () async throws -> Void)?
-    /// A redirect was resolved. Return `true` to take it over — the SDK opens nothing and you
-    /// confirm the outcome yourself; `false` lets the SDK proceed.
+    /// A redirect was resolved. Return `true` to take it over: the SDK opens nothing and the payment
+    /// element ends the attempt at once on the `/validate` answer, as web's submit resolves without
+    /// waiting for its `redirectionHandler` — `.completed` when final, `.returnedFromRedirect(url: nil)`
+    /// while pending (`WAITING`, `UNCERTAIN`), never `.canceled` or `.failed`. Confirming a pending
+    /// one is yours. `false` lets the SDK proceed.
     public let onRedirection: (@Sendable (RedirectAction) async throws -> Bool)?
 
     public init(

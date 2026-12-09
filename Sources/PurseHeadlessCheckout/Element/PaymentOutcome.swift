@@ -11,12 +11,16 @@ public enum PaymentOutcome {
     /// `/validate` answered without a redirect, or with only a page to show after it: the
     /// session's success/failure page, or Purse's confirmation page
     /// (`/client-sessions/{id}/redirection`) after a final answer (`SUCCESS`, `FAILED`, `ERROR`).
-    /// Closing that page does not change the answer. A pending answer behind the confirmation page
-    /// ends as ``returnedFromRedirect(url:)`` instead, never as ``canceled`` or ``failed(_:)``.
+    /// Closing that page does not change the answer. Also a final answer behind a redirect the
+    /// `onRedirection` hook took over, reported at once (SDK-12826). A pending answer behind the
+    /// confirmation page, or behind a redirect the hook took over, ends as
+    /// ``returnedFromRedirect(url:)`` instead, never as ``canceled`` or ``failed(_:)``.
     case completed(ValidationResult)
 
     /// The shopper came back from a redirect. **Not** an outcome: the final redirect is built
     /// server-side and can land on a URL this client cannot read. Confirm from your backend.
+    /// `url` is `nil` when the presenter could not see it, and when the `onRedirection` hook took a
+    /// redirect over while the answer was pending: reported at once, the shopper being on your page.
     case returnedFromRedirect(url: URL?)
 
     case canceled
