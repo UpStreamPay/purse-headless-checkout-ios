@@ -67,3 +67,20 @@ Only `checkout.submitPayment()` refuses, with `SUBMIT_BLOCKED`, when it is calle
 being submitted, has been submitted, or the session has ended. `card.submit()`, which only tokenizes,
 throws if a tokenization is already running, because it hands the tokenization back to its caller.
 Disable your Pay button while either call is running.
+
+## A redirect your `onRedirection` hook takes over
+
+`PurseCheckoutHooks(onRedirection:)` sees every redirect before the presenter. Return `true` and
+the SDK opens nothing: the page and the shopper's return are yours. The payment element then ends
+the attempt at once on the `/validate` answer, as web's submit resolves without waiting for its
+`redirectionHandler`, and as Android does:
+
+| `/validate` answer | `PaymentOutcome` |
+|---|---|
+| final: `SUCCESS`, `FAILED`, `ERROR` | `.completed(result)` |
+| pending: `WAITING`, `UNCERTAIN` | `.returnedFromRedirect(url: nil)` |
+
+`onRequiresAction()` comes first, then the outcome. A pending answer is never `.canceled` or
+`.failed`: the validation is spent. Confirm it from your backend once the shopper is back from your
+page. A hook that throws opens nothing and ends the attempt as `.failed`; one that returns `false`
+lets the presenter open the page as usual.
