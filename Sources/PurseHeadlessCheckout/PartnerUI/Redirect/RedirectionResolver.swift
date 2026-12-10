@@ -1,6 +1,6 @@
 // Web: packages/partner-ui `manageRedirection` + widget confirmation-page handling
 // Same: field priority over the /validate answer; `payment_id` off the confirmation URL.
-// Differs: `should_submit_widget` is never auto-followed.
+// Differs: `should_submit_widget` is never auto-followed. Same echo rule as Android: only a URL already carrying `purse-redirection-data` is dropped; the confirmation endpoint is followed.
 
 import Foundation
 

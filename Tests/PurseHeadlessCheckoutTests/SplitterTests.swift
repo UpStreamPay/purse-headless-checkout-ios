@@ -122,11 +122,27 @@ struct SplitterTests {
 
     // MARK: Take policies
 
-    /// A splittable gift card with no requested amount takes the most it can.
-    @Test func noneTakesTheCapWhenNoAmountIsRequested() throws {
+    /// SDK-12583 #17: a splittable gift card needs an amount — web's `INVALID_TAKE_AMOUNT`, never a
+    /// silent draw of the cap — and the refusal leaves the split untouched.
+    @Test func noneRefusesATakeWithNoAmount() throws {
         var splitter = PursePaymentSplitter(orderAmount: 480)
-        try splitter.takeSplit(giftCard(balance: 100))
-        #expect(splitter.remaining == 380)
+        do {
+            try splitter.takeSplit(giftCard(balance: 100))
+            Issue.record("expected the take to be refused")
+        } catch let error as PurseCheckoutError {
+            #expect(error.code == .invalidTakeAmount)
+        }
+        #expect(splitter.remaining == 480)
+        #expect(splitter.appliedSecondaries.isEmpty)
+    }
+
+    /// A `none` card already in the split keeps its slice when a re-take forgets the amount.
+    @Test func aRefusedReTakeKeepsThePreviousSlice() throws {
+        var splitter = PursePaymentSplitter(orderAmount: 480)
+        let card = giftCard(balance: 100)
+        try splitter.takeSplit(card, requestedAmount: 40)
+        #expect(throws: PurseCheckoutError.self) { try splitter.takeSplit(card) }
+        #expect(splitter.remaining == 440)
     }
 
     /// Non-splittable loyalty ignores the requested amount entirely and takes the cap.

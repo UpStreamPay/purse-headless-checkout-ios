@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 @testable import PurseHeadlessCheckout
@@ -95,6 +96,30 @@ struct PluginHostTests {
         #expect(checkout.amountSplit.contains { $0.source.id == method.id })
     }
 
+    /// The CVV gate is armed before the split is republished: `amountSplit` never lists the token
+    /// for one publication and then drops it (SDK-12583 #30).
+    @Test func aCVVTokenNeverFlickersIntoTheSplit() throws {
+        let token: [String: Any] = ["id": "tok-1", "value": "v1", "description": ["masked_pan": "•••• 1111"]]
+        let checkout = try PurseHeadlessCheckout(
+            widgetData: TestSessions.widgetData(
+                paymentSession: TestSessions.paymentSession(
+                    amount: 100, protocols: TestSessions.cardProtocol(integratedTokens: [token])
+                )
+            ),
+            urlSession: StubURLProtocol.session()
+        )
+        let savedToken = try #require(checkout.paymentTokens.first)
+        #expect(savedToken.requiresCVV)
+        var published: [[String]] = []
+        let subscription = checkout.$amountSplit.dropFirst().sink { published.append($0.map(\.source.id)) }
+        defer { subscription.cancel() }
+
+        try checkout.setPrimaryToken(savedToken)
+
+        #expect(!published.contains { $0.contains(savedToken.id) })
+        #expect(!checkout.isPaymentFulfilled)
+    }
+
     @Test func setAsPrimaryCommitsASavedToken() throws {
         let token: [String: Any] = ["id": "tok-1", "value": "v1", "description": ["masked_pan": "•••• 1111"]]
         let registry = PluginRegistry()
@@ -113,6 +138,11 @@ struct PluginHostTests {
         let host = try checkout.host(for: savedToken)
 
         try host.setAsPrimary()
+        // SDK-12583 #30: a token wanting its CVV is engaged but stays out of the split until its
+        // CVV form reports complete.
+        #expect(savedToken.requiresCVV)
+        #expect(!checkout.amountSplit.contains { $0.source.id == savedToken.id })
+        host.setFulfilled(true)
 
         #expect(checkout.amountSplit.contains { $0.source.id == savedToken.id })
         #expect(host.buildContext().token?.value == "v1")
