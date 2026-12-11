@@ -12,7 +12,9 @@ PaymentElementView(element)   // label, field, helper text and error per field, 
 element.submit()              // tokenize → /init → /validate → redirect
 ```
 
-`presenter` is a `WebAuthRedirectPresenter(policy:)`; without one, a redirect is not followed.
+`presenter` is a `WebAuthRedirectPresenter(policy:)`. Without one the SDK opens no redirect: your
+`onRedirection` hook can take it over (see below); otherwise the attempt ends on the `/validate`
+answer, `.completed` when final and `.returnedFromRedirect(url: nil)` while pending.
 
 You get `isReady` (enable your pay button) and one `PaymentOutcome` per attempt, through the
 listener. Field errors are rendered inside the form; the element does not expose them.
@@ -53,7 +55,9 @@ Some PSPs run their own 3-D Secure step (web's `vaultExtras.external3DS`, SDK-12
 collection), and `presentRedirectIfNeeded` the part after it — Lyra's `KrAuthenticate`, axepta's or
 Cybersource's challenge, in a sheet presented from your presenter's view controller — before
 `redirection.url`. Past such a step `/validate`'s answer settles nothing: confirm from your backend,
-whatever `presentRedirectIfNeeded` returns.
+whatever `presentRedirectIfNeeded` returns. The payment element ends such an attempt as
+`.returnedFromRedirect`, even when your `onRedirection` hook takes the redirection over or throws,
+or when it has no presenter.
 
 ## After the process is killed, the card is typed again
 
@@ -74,3 +78,24 @@ Only `checkout.submitPayment()` refuses, with `SUBMIT_BLOCKED`, when it is calle
 being submitted, has been submitted, or the session has ended. `card.submit()`, which only tokenizes,
 throws if a tokenization is already running, because it hands the tokenization back to its caller.
 Disable your Pay button while either call is running.
+
+## A redirect your `onRedirection` hook takes over
+
+`PurseCheckoutHooks(onRedirection:)` sees every redirect before the presenter. Return `true` and
+the SDK opens nothing: the page and the shopper's return are yours. The payment element then ends
+the attempt at once on the `/validate` answer, as web's submit resolves without waiting for its
+`redirectionHandler`, and as Android does:
+
+| `/validate` answer | `PaymentOutcome` |
+|---|---|
+| final: `SUCCESS`, `FAILED`, `ERROR` | `.completed(result)` |
+| pending: `WAITING`, `UNCERTAIN` | `.returnedFromRedirect(url: nil)` |
+
+`onRequiresAction()` comes first (not for the session's success/failure page, which is only shown),
+then the outcome. A pending answer is never `.canceled` or
+`.failed`: the validation is spent. That outcome arrives as soon as your hook returns `true`, not when the
+shopper comes back from your page: confirm it from your backend once your page returns, or it will
+still read as pending. The hook is consulted with or without a presenter. A hook that throws opens nothing,
+reports `HEADLESS_CHECKOUT_CLIENT_HOOK_ERROR` to monitoring and ends the attempt the same way: the
+session is spent, and a `.failed` would invite a retry the checkout refuses. One that returns `false`
+lets the presenter open the page as usual.

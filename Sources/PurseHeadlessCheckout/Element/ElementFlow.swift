@@ -1,6 +1,6 @@
 // Web: none — web navigates the page and never sees the answer come back.
 // Same: `/validate`, then web's `manageRedirection` on the answer.
-// Differs: smaller than Android's `PaymentCoordinator.capture` — `presentRedirectIfNeeded` already does what Android's `RedirectDispatcher`/`shouldFollow` do, and runs a card PSP's 3-D Secure step (Android's `beforeRedirection`). Behind Purse's confirmation page the attempt always concludes on the `/validate` answer, as on Android: `.completed` when final, `.returnedFromRedirect` when pending — unless a PSP step ran past it: `.returnedFromRedirect` always.
+// Differs: smaller than Android's `PaymentCoordinator.capture` — `offerToHook` + `presentToShopper` do what Android's `RedirectDispatcher` does, and the hook is consulted presenter or not, as Android consults it launcher or not; `presentRedirectIfNeeded` also runs a card PSP's 3-D Secure step (Android's `beforeRedirection`). Behind Purse's confirmation page, behind any redirect the `onRedirection` hook takes over or throws on, and when no presenter can open it, the attempt concludes on the `/validate` answer, as on Android: `.completed` when final, `.returnedFromRedirect` when pending — unless a PSP step applies: `.returnedFromRedirect` always.
 
 import Foundation
 
@@ -28,21 +28,14 @@ enum ElementFlow {
         }
 
         // A card PSP's own 3-D Secure step past `/validate` (SDK-12710): the answer predates the
-        // authentication, so however the step and the redirection after it end, the attempt ends as
-        // `.returnedFromRedirect` — never `.completed` on that answer, never `.canceled`. Without a
-        // presenter the caller follows `pendingRedirect(for:)` itself, as for any redirect.
-        if checkout.externalThreeDSPrimary(after: result) != nil, let presenter {
-            host.dispatch(.redirect)
-            listener.onRequiresAction()
-            do {
-                if case let .returned(url)? = try await checkout.presentRedirectIfNeeded(for: result, using: presenter) {
-                    listener.onOutcome(.returnedFromRedirect(url: url))
-                } else {
-                    listener.onOutcome(.returnedFromRedirect(url: nil))
-                }
-            } catch {
-                listener.onOutcome(isHookFailure(error) ? .failed(error.asPurseError()) : .returnedFromRedirect(url: nil))
-            }
+        // authentication, so however the step and the redirection after it end — returned, closed,
+        // taken over by the `onRedirection` hook, the hook throwing, no presenter to open it — the
+        // attempt ends as `.returnedFromRedirect`, never `.completed` on that answer, `.canceled` or
+        // `.failed`. Android's rule past `beforeRedirection`. Without a presenter the hook is still
+        // offered the redirection, and the caller can follow `pendingRedirect(for:)` itself.
+        if checkout.externalThreeDSPrimary(after: result) != nil {
+            await concludePastExternalThreeDS(result: result, host: host, checkout: checkout,
+                                              presenter: presenter, listener: listener)
             return
         }
 
@@ -56,17 +49,45 @@ enum ElementFlow {
             return
         }
 
-        // No presenter is a choice, not an error: the caller said they would follow it themselves,
-        // and `pendingRedirect(for:)` is public so they can.
-        guard checkout.pendingRedirect(for: result) != nil, let presenter else {
+        guard let action = checkout.pendingRedirect(for: result) else {
             listener.onOutcome(.completed(result))
             return
         }
+        // A step the payment still needs, or only a page to show: the session's success/failure
+        // page, after a final answer that stays the outcome whatever the shopper does on it.
+        let isStep = checkout.responseRedirect(for: result) != nil
 
-        // A page to show, not a step to take: the session's success/failure page. The answer is
-        // the outcome, whatever the shopper does on the page.
-        if checkout.responseRedirect(for: result) == nil {
-            _ = try? await checkout.presentRedirectIfNeeded(for: result, using: presenter)
+        // The `onRedirection` hook goes first, presenter or not — Android's `RedirectDispatcher`
+        // consults it with or without a launcher. When it takes the redirect, or throws (nothing
+        // opened, `CLIENT_HOOK_ERROR` reported), no return comes back here: the attempt ends on the
+        // answer, as on Android and as web's submit resolves without waiting for its
+        // `redirectionHandler`. A pending answer is not a refusal (SDK-12826).
+        switch await askHook(action, checkout: checkout) {
+        case .took:
+            if isStep {
+                host.dispatch(.redirect)
+                listener.onRequiresAction()
+            }
+            listener.onOutcome(concluded(on: result, cameBackOn: nil))
+            return
+        case .threw:
+            listener.onOutcome(concluded(on: result, cameBackOn: nil))
+            return
+        case .cancelled:
+            return  // the task is gone: nobody is left to tell
+        case .declined:
+            break
+        }
+
+        // No presenter and no hook taking it: nothing opens the redirect. The answer is the outcome
+        // when final; a pending one is never a `.completed`, which reads as a refusal (SDK-12826).
+        guard let presenter else {
+            listener.onOutcome(concluded(on: result, cameBackOn: nil))
+            return
+        }
+
+        guard isStep else {
+            _ = try? await checkout.presentToShopper(action, using: presenter)
             listener.onOutcome(.completed(result))
             return
         }
@@ -74,22 +95,60 @@ enum ElementFlow {
         host.dispatch(.redirect)
         listener.onRequiresAction()
         do {
-            switch try await checkout.presentRedirectIfNeeded(for: result, using: presenter) {
+            switch try await checkout.presentToShopper(action, using: presenter) {
             case let .returned(url): listener.onOutcome(.returnedFromRedirect(url: url))
             case .canceled:
                 host.dispatch(.cancelled)
                 listener.onOutcome(.canceled)
-            case nil: listener.onOutcome(.completed(result))  // the `onRedirection` hook took it over
             }
         } catch {
             listener.onOutcome(.failed(error.asPurseError()))
         }
     }
 
+    /// A card PSP's 3-D Secure step, then its redirection: always `.returnedFromRedirect`, with the
+    /// URL the shopper came back on when there is one. A cancelled task reports nothing.
+    @MainActor
+    private static func concludePastExternalThreeDS(
+        result: ValidationResult,
+        host: any PluginHost,
+        checkout: PurseHeadlessCheckout,
+        presenter: (any RedirectPresenter)?,
+        listener: any PaymentElementListener
+    ) async {
+        guard let presenter else {
+            guard let action = checkout.pendingRedirect(for: result) else { return }
+            switch await askHook(action, checkout: checkout) {
+            case .cancelled:
+                return
+            case .took:
+                host.dispatch(.redirect)
+                listener.onRequiresAction()
+            case .declined, .threw:
+                break
+            }
+            listener.onOutcome(.returnedFromRedirect(url: nil))
+            return
+        }
+        host.dispatch(.redirect)
+        listener.onRequiresAction()
+        do {
+            if case let .returned(url)? = try await checkout.presentRedirectIfNeeded(for: result, using: presenter) {
+                listener.onOutcome(.returnedFromRedirect(url: url))
+            } else {
+                listener.onOutcome(.returnedFromRedirect(url: nil))
+            }
+        } catch is CancellationError where Task.isCancelled {
+            return
+        } catch {
+            listener.onOutcome(.returnedFromRedirect(url: nil))
+        }
+    }
+
     /// A final answer is `.completed(result)`. A pending one is `.returnedFromRedirect(url:)`, with
     /// the URL the shopper came back on when there is one and `nil` otherwise (closed, failed to
-    /// load, no presenter, the merchant's hook took the page): the merchant confirms from its
-    /// backend. Only a throwing `onRedirection` hook fails the attempt, as for any redirect.
+    /// load, no presenter, the merchant's hook took the page or threw): the merchant confirms from
+    /// its backend.
     @MainActor
     private static func concludeBehindConfirmationPage(
         _ page: RedirectAction,
@@ -100,26 +159,46 @@ enum ElementFlow {
         listener: any PaymentElementListener
     ) async {
         var cameBackOn: URL?
-        if let presenter {
+        switch await askHook(page, checkout: checkout) {
+        case .took:
             host.dispatch(.redirect)
             listener.onRequiresAction()
-            do {
-                if case let .returned(url)? = try await checkout.present(page, using: presenter) {
+        case .threw:
+            break
+        case .cancelled:
+            return
+        case .declined:
+            if let presenter {
+                host.dispatch(.redirect)
+                listener.onRequiresAction()
+                // A page that fails to open or load leaves the answer standing.
+                if case let .returned(url)? = try? await checkout.presentToShopper(page, using: presenter) {
                     cameBackOn = url
                 }
-            } catch {
-                if isHookFailure(error) {
-                    listener.onOutcome(.failed(error.asPurseError()))
-                    return
-                }
-                // The page failed to open or load: the answer still stands.
             }
         }
-        listener.onOutcome(result.isFinal ? .completed(result) : .returnedFromRedirect(url: cameBackOn))
+        listener.onOutcome(concluded(on: result, cameBackOn: cameBackOn))
     }
 
-    private static func isHookFailure(_ error: any Error) -> Bool {
-        if case PurseCheckoutError.hookFailed = error { return true }
-        return false
+    /// The outcome of an attempt that ends on the `/validate` answer while a page is still in front
+    /// of the shopper: `.completed` when it is final (`SUCCESS`, `FAILED`, `ERROR`) — a `.completed`
+    /// with any other status reads as a refusal — and `.returnedFromRedirect(url:)` while it is pending.
+    private static func concluded(on result: ValidationResult, cameBackOn: URL?) -> PaymentOutcome {
+        result.isFinal ? .completed(result) : .returnedFromRedirect(url: cameBackOn)
+    }
+
+    private enum HookAnswer { case took, declined, threw, cancelled }
+
+    /// The `onRedirection` hook's answer for `action`. A throw is already reported to monitoring
+    /// (`CLIENT_HOOK_ERROR`) by ``PurseHeadlessCheckout/offerToHook(_:)``.
+    @MainActor
+    private static func askHook(_ action: RedirectAction, checkout: PurseHeadlessCheckout) async -> HookAnswer {
+        do {
+            return try await checkout.offerToHook(action) ? .took : .declined
+        } catch is CancellationError where Task.isCancelled {
+            return .cancelled
+        } catch {
+            return .threw
+        }
     }
 }

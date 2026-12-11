@@ -535,19 +535,31 @@ public final class PurseHeadlessCheckout: ObservableObject {
 
     /// The `onRedirection` hook, then the presenter, logged once. `nil` when the hook took it over.
     func present(_ action: RedirectAction, using presenter: any RedirectPresenter) async throws -> RedirectOutcome? {
+        if try await offerToHook(action) { return nil }
+        return try await presentToShopper(action, using: presenter)
+    }
 
-        // Every exit is logged here, once: the response's own redirect and the session's
-        // success/failure fallback (a refused payment included) both come through this method.
-        // `delegated` is the hook's answer, so it is only known once the hook returns — a hook
-        // that declines leaves the SDK to present, which is not a delegation. A throwing hook
-        // sends the shopper nowhere; `CLIENT_HOOK_ERROR` reports it instead.
+    /// Offer `action` to the `onRedirection` hook: `true` when it took the redirect over (logged as
+    /// delegated), `false` when there is no hook or it declined. A throwing hook sends the shopper
+    /// nowhere: `CLIENT_HOOK_ERROR` reports it, and it is rethrown as `hookFailed` — unless the
+    /// calling task itself was cancelled, which rethrows `CancellationError` and reports nothing.
+    ///
+    /// Every exit is logged once, here or in ``presentToShopper(_:using:)``: the response's own
+    /// redirect and the session's success/failure fallback (a refused payment included) both come
+    /// through. `delegated` is the hook's answer, so it is only known once the hook returns — a hook
+    /// that declines leaves the SDK to present, which is not a delegation.
+    func offerToHook(_ action: RedirectAction) async throws -> Bool {
         if let onRedirection = hooks?.onRedirection {
             do {
                 // `true` means the merchant took it over: the SDK opens nothing.
                 if try await onRedirection(action) {
                     logRedirection(action, delegated: true)
-                    return nil
+                    return true
                 }
+            } catch is CancellationError where Task.isCancelled {
+                // Our own task cancelled: rethrown. A cancellation inside the hook (a child task it
+                // cancelled, a sheet it dismissed) is a failed hook like any other throw.
+                throw CancellationError()
             } catch {
                 await eventBus.post(.clientHookError, .error, monitoringPayload([
                     "hook": .string("onRedirection"), "message": .string(error.localizedDescription)
@@ -559,7 +571,11 @@ public final class PurseHeadlessCheckout: ObservableObject {
                 )
             }
         }
+        return false
+    }
 
+    /// Present `action` once the hook declined it, logged as not delegated.
+    func presentToShopper(_ action: RedirectAction, using presenter: any RedirectPresenter) async throws -> RedirectOutcome {
         // Before presenting: `present` only returns once the shopper is back.
         logRedirection(action, delegated: false)
         return try await presenter.present(action)

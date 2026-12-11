@@ -49,7 +49,10 @@ struct ExternalThreeDSFlowTests {
     }
 
     /// A payzen card in the Purse vault, on a session whose 3-D Secure is `vendor`'s.
-    private func makeCheckout(vendor: String = "PARTNER") throws -> (PurseHeadlessCheckout, [ThreeDSChallenge]) {
+    private func makeCheckout(
+        vendor: String = "PARTNER",
+        hooks: PurseCheckoutHooks? = nil
+    ) throws -> (PurseHeadlessCheckout, [ThreeDSChallenge]) {
         let card = try #require(TestSessions.cardProtocol()["purse"])
         let registry = PluginRegistry()
         registry.reset()
@@ -60,6 +63,7 @@ struct ExternalThreeDSFlowTests {
                 paymentSession: TestSessions.paymentSession(id: "session-threeds", amount: 100, protocols: ["payzen": card]),
                 threeDSSettings: ["vendor": vendor]
             ),
+            hooks: hooks,
             registry: registry,
             urlSession: StubURLProtocol.session()
         )
@@ -142,5 +146,53 @@ struct ExternalThreeDSFlowTests {
         #expect(stepped == 1)
         #expect(presenter.presented.map(\.targetURL) == [Self.confirmationPage])
         #expect(outcome == .returned(url: nil), "closing the page past the step is a return, not a cancel")
+    }
+
+    private struct HookError: Error {}
+
+    private actor Offered {
+        var urls: [String] = []
+        func add(_ url: String) { urls.append(url) }
+    }
+
+    /// The `onRedirection` hook taking the redirection over, or throwing on it, does not make the
+    /// answer a verdict past a step: the attempt is still a return, as on Android (SDK-12826 merge).
+    @Test(arguments: [true, false])
+    func pastAStepTheHookTakingOverOrThrowingIsStillAReturn(_ takes: Bool) async throws {
+        stubValidate()
+        let hooks = PurseCheckoutHooks(onRedirection: { _ in if takes { return true }; throw HookError() })
+        let (checkout, _) = try makeCheckout(hooks: hooks)
+        checkout.runThreeDSChallenge = { _, _ in .completed }
+        let spy = Spy()
+        let presenter = SpyPresenter()
+
+        let element = checkout.paymentElement(for: try select(checkout), listener: spy, redirect: presenter)
+        await element.submit().value
+
+        #expect(presenter.presented.isEmpty, "the hook took it, or threw: the SDK opens nothing")
+        guard case let .returnedFromRedirect(url) = try #require(spy.outcomes.first), spy.outcomes.count == 1 else {
+            Issue.record("past a PSP step the attempt is a return — got \(spy.outcomes)"); return
+        }
+        #expect(url == nil)
+    }
+
+    /// No presenter: the step cannot be shown, the hook is still offered the redirection, and the
+    /// SUCCESS answer is not reported as `.completed` — the payment is not settled.
+    @Test func withoutAPresenterTheHookIsOfferedTheRedirectionAndTheAttemptIsAReturn() async throws {
+        stubValidate()
+        let offered = Offered()
+        let hooks = PurseCheckoutHooks(onRedirection: { await offered.add($0.targetURL ?? ""); return true })
+        let (checkout, _) = try makeCheckout(hooks: hooks)
+        let spy = Spy()
+
+        let element = checkout.paymentElement(for: try select(checkout), listener: spy, redirect: nil)
+        await element.submit().value
+
+        #expect(await offered.urls == [Self.confirmationPage])
+        #expect(spy.requiresAction == 1)
+        guard case let .returnedFromRedirect(url) = try #require(spy.outcomes.first), spy.outcomes.count == 1 else {
+            Issue.record("expected a return — got \(spy.outcomes)"); return
+        }
+        #expect(url == nil)
     }
 }
