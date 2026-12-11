@@ -55,7 +55,7 @@ struct CardPluginTests {
         #expect(payload.paymentData["card"]?["bin"]?.stringValue == "411111")
         #expect(payload.paymentData["card"]?["selected_network"]?.stringValue == "VISA")
         #expect(payload.stepId == nil)
-        #expect(payload.partnerData["browser"]?["user_agent"]?.stringValue == "MOBILE")
+        #expect(payload.partnerData["browser"]?["user_agent"]?.stringValue == BrowserData.webViewUserAgent())
     }
 
     @Test func freshCardWithoutATokenIsRefused() async throws {
@@ -139,7 +139,8 @@ struct CardPluginTests {
     /// requirements"), and web stopped sending it.
     @Test func aVaultCardGoesStraightToValidate() async throws {
         stubInit()
-        let payload = try await CardPlugin(partner: .other("worldpay")).preValidation(
+        // On dalenys: worldpay's own 3-D Secure step now sends `/3ds/init` first (ExternalThreeDSTests).
+        let payload = try await CardPlugin(partner: .other("dalenys")).preValidation(
             context(collected: [CardPlugin.Collected.token: "t"])
         )
         #expect(!initCalled())

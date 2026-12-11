@@ -25,6 +25,15 @@ public struct ValidationResult: Sendable, Equatable {
     /// answer (`WAITING`, `UNCERTAIN`, unknown) is confirmed from the merchant's backend.
     var isFinal: Bool { status == .success || status == .failed || status == .error }
 
+    /// `results[].plugin_result.logs` of the item for `partner` / `method` — where a PSP leaves what
+    /// the client's next step needs (a 3-D Secure challenge form, Lyra's `authenticationUrl`).
+    func pluginLogs(partner: String, method: String) -> JSONValue? {
+        let entry = raw["results"]?.arrayValue?.first {
+            $0["partner"]?.stringValue == partner && $0["method"]?.stringValue == method
+        }
+        return entry?["plugin_result"]?["logs"]
+    }
+
     public struct Redirection: Sendable, Equatable {
         public let shouldSubmitWidget: Bool
         public let url: String?
