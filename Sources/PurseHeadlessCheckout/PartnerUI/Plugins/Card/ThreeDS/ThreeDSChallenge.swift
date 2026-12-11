@@ -29,13 +29,13 @@ enum ThreeDSChallenge: Sendable, Equatable {
 enum FrameEnd: Sendable, Equatable {
     /// Web's axepta `parseThreeDSMessage`.
     case axepta
-    /// Web's cybersource `matchChallengeEnd`.
-    case cybersource
+    /// Web's cybersource `matchChallengeEnd`, with the session environment's CDN origins.
+    case cybersource(returnOrigins: [String])
 
     func ends(_ message: FrameMessage) -> Bool {
         switch self {
         case .axepta: AxeptaChallenge.threeDSResponse(message.data) != nil
-        case .cybersource: CybersourceChallenge.ends(message)
+        case let .cybersource(returnOrigins): CybersourceChallenge.ends(message, returnOrigins: returnOrigins)
         }
     }
 }

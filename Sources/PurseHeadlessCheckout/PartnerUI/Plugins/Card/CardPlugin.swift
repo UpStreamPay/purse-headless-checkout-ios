@@ -129,7 +129,7 @@ public struct CardPlugin: PartnerUIPlugin {
     /// no frame, a timeout, no message — still sends `/validate`, with `session: null`.
     private func withExternal3DS(_ item: ItemPayload, context: PartnerUIContext, hasVaultToken: Bool) async throws -> ItemPayload {
         guard hasVaultToken, context.session.threeDSSettings?.isPurseHosted != true,
-              let fingerprint = External3DSRegistry.forPartner(partner.wireValue)?.fingerprint
+              let fingerprint = External3DSRegistry.forMethod(partner: partner.wireValue, method: method.wireValue)?.fingerprint
         else { return item }
 
         var body = item.toJSON().objectValue ?? [:]

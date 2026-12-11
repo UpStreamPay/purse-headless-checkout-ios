@@ -229,7 +229,8 @@ struct ExternalThreeDSTests {
 
     @Test func lyraOpensKrAuthenticateFromTheBrandsHostThenTheRedirection() async {
         let step = await External3DSRegistry.prepareStep(
-            after: validate(partner: "payzen", logs: Self.lyraLogs), partner: "payzen", method: "creditcard", runner: nil
+            after: validate(partner: "payzen", logs: Self.lyraLogs), partner: "payzen", method: "creditcard", runner: nil,
+            environment: .test
         )
         #expect(step == .show(.lyra(
             scriptURL: "https://static.payzen.eu/static/js/authenticate-client/V1.0/kr-authenticate.umd.js",
@@ -250,6 +251,14 @@ struct ExternalThreeDSTests {
         #expect(!applies(validate(partner: "payzen", logs: Self.lyraLogs), vendor: "NETCETERA"))
         #expect(!applies(validate(partner: "dalenys", logs: Self.lyraLogs), "dalenys"))
         #expect(applies(validate(partner: "axepta", logs: "{}"), "axepta"), "axepta always ran past /validate")
+    }
+
+    /// Web's `vaultExtras` maps partner → method: every step is the PSP's `creditcard`'s.
+    @Test func theRegistryKeysAStepOnPartnerAndMethod() {
+        #expect(External3DSRegistry.forMethod(partner: "payzen", method: "creditcard")?.challenge == .lyra(brand: "payzen"))
+        #expect(External3DSRegistry.forMethod(partner: "payzen", method: "bancontact") == nil)
+        #expect(External3DSRegistry.forMethod(partner: "payline", method: "bancontact") == nil)
+        #expect(External3DSRegistry.forMethod(partner: "dalenys", method: "creditcard") == nil)
     }
 
     private static func b64(_ json: String) -> String { Data(json.utf8).base64EncodedString() }
@@ -285,20 +294,34 @@ struct ExternalThreeDSTests {
 
     @Test func cybersourceStepUpOrFrictionless() {
         let stepUp = #"{"redirection_url":"https://centinelapistag.cardinalcommerce.com/V2/Cruise/StepUp","redirection_json":"{\"JWT\":\"j\"}"}"#
-        #expect(CybersourceChallenge.prepare(result: validate(partner: "cybersource", logs: stepUp), method: "creditcard", nextURL: Self.next)
+        #expect(CybersourceChallenge.prepare(result: validate(partner: "cybersource", logs: stepUp), method: "creditcard",
+                                             nextURL: Self.next, environment: .test)
                 == .show(.frame(url: "https://centinelapistag.cardinalcommerce.com/V2/Cruise/StepUp", fields: ["JWT": "j"],
-                                end: .cybersource, timeout: .seconds(600), nextURL: Self.next)))
-        #expect(CybersourceChallenge.prepare(result: validate(partner: "cybersource", logs: "{}"), method: "creditcard", nextURL: Self.next)
+                                end: .cybersource(returnOrigins: ["https://cdn.purse-test.com", "https://cdn.purse-dev.com"]),
+                                timeout: .seconds(600), nextURL: Self.next)))
+        #expect(CybersourceChallenge.prepare(result: validate(partner: "cybersource", logs: "{}"), method: "creditcard",
+                                             nextURL: Self.next, environment: .test)
                 == .continue(nextURL: Self.next))
     }
 
     @Test func cybersourceEndsOnTheReturnPageOrCardinalsError() {
         let back = Self.b64(#"{"source":"purse-return","params":{"s":"ok"}}"#)
-        #expect(CybersourceChallenge.ends(FrameMessage(origin: "https://cdn.purse-test.com", data: back)))
-        #expect(CybersourceChallenge.ends(FrameMessage(origin: "https://centinelapistag.cardinalcommerce.com", data: #"{"MessageType":"stepUp.error"}"#)))
-        #expect(!CybersourceChallenge.ends(FrameMessage(origin: "https://evil.example", data: back)))
-        #expect(!CybersourceChallenge.ends(FrameMessage(origin: "https://cdn.purse-test.com", data: Self.b64(#"{"source":"purse-return"}"#))))
-        #expect(!CybersourceChallenge.ends(FrameMessage(origin: "https://evilcardinalcommerce.com", data: #"{"MessageType":"stepUp.error"}"#)))
+        func ends(_ origin: String, _ data: String, _ environment: PurseEnvironment = .test) -> Bool {
+            CybersourceChallenge.ends(FrameMessage(origin: origin, data: data),
+                                      returnOrigins: CybersourceChallenge.returnOrigins(environment))
+        }
+        #expect(ends("https://cdn.purse-test.com", back))
+        #expect(ends("https://cdn.purse-dev.com", back))
+        #expect(ends("https://cdn.purse-secure.com", back, .production))
+        #expect(ends("https://cdn.purse-sandbox.com", back, .sandbox))
+        #expect(ends("https://centinelapistag.cardinalcommerce.com", #"{"MessageType":"stepUp.error"}"#))
+        #expect(!ends("https://evil.example", back))
+        #expect(!ends("https://cdn.purse-test.com", Self.b64(#"{"source":"purse-return"}"#)))
+        #expect(!ends("https://evilcardinalcommerce.com", #"{"MessageType":"stepUp.error"}"#))
+        // Web's RETURN_ORIGINS_BY_ENV: only the session environment's CDN.
+        #expect(!ends("https://cdn.purse-secure.com", back), "production CDN on a test session")
+        #expect(!ends("https://cdn.purse-test.com", back, .production), "test CDN on a production session")
+        #expect(!ends("https://cdn.purse-sandbox.com", back, .production))
     }
 
     // MARK: Pages and origins
