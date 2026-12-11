@@ -59,6 +59,12 @@ whatever `presentRedirectIfNeeded` returns. The payment element ends such an att
 `.returnedFromRedirect`, even when your `onRedirection` hook takes the redirection over or throws,
 or when it has no presenter.
 
+The challenge sheet has a Cancel button and cannot be swiped away. Cancel abandons the challenge,
+unlike web's dialog, which has no exit: the shopper still goes on to `redirection.url`, but the
+payment can stay pending (a payzen challenge left this way stays `authorize_pending`). Your backend
+reads that, not the app. Cybersource's StepUp ends on the return page of the session environment's
+Purse CDN only, as on web.
+
 ## After the process is killed, the card is typed again
 
 `CheckoutSavedState` and `PurseHeadlessCheckout.restore` bring back the session, the selected primary,
