@@ -55,7 +55,7 @@ struct CardPluginTests {
         #expect(payload.paymentData["card"]?["bin"]?.stringValue == "411111")
         #expect(payload.paymentData["card"]?["selected_network"]?.stringValue == "VISA")
         #expect(payload.stepId == nil)
-        #expect(payload.partnerData["browser"]?["user_agent"]?.stringValue == "MOBILE")
+        #expect(payload.partnerData["browser"]?["user_agent"]?.stringValue == BrowserData.webViewUserAgent())
     }
 
     @Test func freshCardWithoutATokenIsRefused() async throws {
