@@ -15,8 +15,7 @@ public enum BrowserData {
         return [
             // No page URL on native; Android sends `android-app://{packageName}`.
             "referrer": .string("ios-app://\(Bundle.main.bundleIdentifier ?? "unknown")"),
-            // No `navigator.userAgent`, and no WebView to ask synchronously — Android's fallback too.
-            "user_agent": .string("MOBILE"),
+            "user_agent": .string(webViewUserAgent()),
             "accept_header": .string("text/html"),
             "color_depth": .number("32"),
             // Web hardcodes `true`; this means Java *applets*, which no native redirect runs.
@@ -29,5 +28,23 @@ public enum BrowserData {
             // ahead of UTC is negative (Paris in summer: -120).
             "utc_time_zone": .number(String(-TimeZone.current.secondsFromGMT() / 60)),
         ]
+    }
+
+    /// `WKWebView`'s default user agent — the browser the redirect and 3-D Secure pages run in —
+    /// as Android sends its WebView's. Built rather than read: a web view answers `navigator.userAgent`
+    /// only asynchronously, after starting a web content process. A constant is not enough: worldpay
+    /// rejects `"MOBILE"` (`bodyDoesNotMatchSchema`) and refuses the payment.
+    ///
+    /// An iPad's web view asks for desktop pages by default, so it presents itself as a Mac.
+    @MainActor
+    static func webViewUserAgent(
+        idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom,
+        systemVersion: String = UIDevice.current.systemVersion
+    ) -> String {
+        if idiom == .pad {
+            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+        }
+        let version = systemVersion.replacingOccurrences(of: ".", with: "_")
+        return "Mozilla/5.0 (iPhone; CPU iPhone OS \(version) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
     }
 }

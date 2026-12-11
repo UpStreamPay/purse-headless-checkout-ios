@@ -29,4 +29,12 @@ struct BrowserDataTests {
         let offset = try #require(BrowserData.make(locale: nil)["utc_time_zone"]?.intValue)
         #expect(offset == -TimeZone.current.secondsFromGMT() / 60)
     }
+
+    /// A PSP validates the user agent: worldpay refuses the payment on `"MOBILE"`.
+    @Test func theUserAgentIsTheWebViews() {
+        #expect(BrowserData.webViewUserAgent(idiom: .phone, systemVersion: "18.2")
+            == "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148")
+        #expect(BrowserData.webViewUserAgent(idiom: .pad, systemVersion: "18.2").contains("Macintosh"))
+        #expect(BrowserData.make(locale: nil)["user_agent"]?.stringValue == BrowserData.webViewUserAgent())
+    }
 }
