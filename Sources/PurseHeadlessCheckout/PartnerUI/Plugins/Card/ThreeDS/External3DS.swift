@@ -1,6 +1,6 @@
 // Web: packages/partner-ui/src/plugins/vaults/vaultExtras.ts (`external3DS`) + types.ts
 // Same: per-PSP 3-D Secure step of a Purse-vault card on a session without Purse 3DS — a device-data collection between `/3ds/init` and `/validate` (`preValidate`), its result sent as `partner_data.session`; a step after a SUCCESS `/validate` (`get3DSRedirection`).
-// Differs: keyed on the partner's wire value, as on Android; the browser half runs through a ``ThreeDSRunner`` or ``ThreeDSChallengeViewController``.
+// Differs: keyed on the wire values of partner and method, as web's partner → method mapping and Android; the browser half runs through a ``ThreeDSRunner`` or ``ThreeDSChallengeViewController``.
 
 import Foundation
 
@@ -12,11 +12,13 @@ struct External3DS: Sendable {
     var challenge: ChallengeStep?
 }
 
-/// Web's `vaultExtras` mapping, reduced to the PSPs with an `external3DS`.
+/// Web's `vaultExtras` mapping, reduced to the PSPs with an `external3DS`: each on its `creditcard` only.
 enum External3DSRegistry {
 
-    static func forPartner(_ partner: String) -> External3DS? {
-        switch partner {
+    /// The 3DS step of `partner`'s `method` in the Purse vault, or `nil` when it has none.
+    static func forMethod(partner: String, method: String) -> External3DS? {
+        guard method == "creditcard" else { return nil }
+        return switch partner {
         case "payline": External3DS(fingerprint: .payline)
         case "centralpay": External3DS(fingerprint: .centralpay)
         case "worldpay": External3DS(fingerprint: .worldpay)
@@ -33,18 +35,22 @@ enum External3DSRegistry {
         after result: ValidationResult, partner: String, method: String, settings: ThreeDSSettings?
     ) -> Bool {
         guard result.isSuccess, settings?.isPurseHosted != true, result.redirection?.url != nil,
-              let step = forPartner(partner)?.challenge
+              let step = forMethod(partner: partner, method: method)?.challenge
         else { return false }
         return step.applies(to: result, method: method)
     }
 
-    /// The step after `result`, once ``stepApplies(after:partner:method:settings:)`` said there is one.
+    /// The step after `result`, once ``stepApplies(after:partner:method:settings:)`` said there is one,
+    /// on the session's `environment`.
     @MainActor
     static func prepareStep(
-        after result: ValidationResult, partner: String, method: String, runner: (any ThreeDSRunner)?
+        after result: ValidationResult, partner: String, method: String, runner: (any ThreeDSRunner)?,
+        environment: PurseEnvironment
     ) async -> AfterValidate? {
-        guard let nextURL = result.redirection?.url, let step = forPartner(partner)?.challenge else { return nil }
-        return await step.prepare(result: result, method: method, nextURL: nextURL, runner: runner)
+        guard let nextURL = result.redirection?.url,
+              let step = forMethod(partner: partner, method: method)?.challenge
+        else { return nil }
+        return await step.prepare(result: result, method: method, nextURL: nextURL, runner: runner, environment: environment)
     }
 }
 
@@ -157,14 +163,17 @@ enum ChallengeStep: Sendable, Equatable {
     }
 
     @MainActor
-    func prepare(result: ValidationResult, method: String, nextURL: String, runner: (any ThreeDSRunner)?) async -> AfterValidate? {
+    func prepare(
+        result: ValidationResult, method: String, nextURL: String, runner: (any ThreeDSRunner)?,
+        environment: PurseEnvironment
+    ) async -> AfterValidate? {
         switch self {
         case let .lyra(brand):
             LyraChallenge.challenge(for: brand, result: result, method: method, nextURL: nextURL).map(AfterValidate.show)
         case .axepta:
             await AxeptaChallenge.prepare(result: result, method: method, nextURL: nextURL, runner: runner)
         case .cybersource:
-            CybersourceChallenge.prepare(result: result, method: method, nextURL: nextURL)
+            CybersourceChallenge.prepare(result: result, method: method, nextURL: nextURL, environment: environment)
         }
     }
 }

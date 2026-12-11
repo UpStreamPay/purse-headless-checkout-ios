@@ -1,6 +1,6 @@
 // Web: packages/partner-ui/src/plugins/partners/cybersource-creditcard/external3DS.ts (`get3DSRedirection`)
 // Same: no StepUp JWT in the card item's logs, frictionless: on to `redirection.url`; else the StepUp form (`redirection_url` + the fields of `redirection_json`) in a frame, ended by the Purse CDN return page's `purse-return` message or Cardinal's `stepUp.error`, or 600 s.
-// Differs: full screen instead of a dialog sized by `iframe_size`; the return page is accepted from any Purse CDN, not only the session environment's — it only ends the wait. As Android.
+// Differs: full screen instead of a dialog sized by `iframe_size`. As Android.
 
 import Foundation
 
@@ -10,25 +10,30 @@ enum CybersourceChallenge {
     /// Web's `CHALLENGE_TIMEOUT_MS`.
     static let challengeTimeout: Duration = .seconds(600)
 
-    /// Web's `RETURN_ORIGINS_BY_ENV`, every environment's.
-    private static let returnOrigins: Set<String> = [
-        "https://cdn.purse-secure.com",
-        "https://cdn.purse-sandbox.com",
-        "https://cdn.purse-test.com",
-        "https://cdn.purse-dev.com",
-    ]
+    /// Web's `RETURN_ORIGINS_BY_ENV`: the CDNs whose return page may end the StepUp, per environment.
+    static func returnOrigins(_ environment: PurseEnvironment) -> [String] {
+        switch environment {
+        case .production: ["https://cdn.purse-secure.com"]
+        case .sandbox: ["https://cdn.purse-sandbox.com"]
+        case .test, .development: ["https://cdn.purse-test.com", "https://cdn.purse-dev.com"]
+        }
+    }
 
-    static func prepare(result: ValidationResult, method: String, nextURL: String) -> AfterValidate {
+    static func prepare(result: ValidationResult, method: String, nextURL: String, environment: PurseEnvironment) -> AfterValidate {
         let logs = result.pluginLogs(partner: "cybersource", method: method)
         guard let url = logs?["redirection_url"]?.stringValue?.nonBlank,
               let json = logs?["redirection_json"]?.stringValue?.nonBlank,
               let fields = Fingerprint.parseObject(json)
         else { return .continue(nextURL: nextURL) }
-        return .show(.frame(url: url, fields: fields, end: .cybersource, timeout: challengeTimeout, nextURL: nextURL))
+        return .show(.frame(
+            url: url, fields: fields, end: .cybersource(returnOrigins: returnOrigins(environment)),
+            timeout: challengeTimeout, nextURL: nextURL
+        ))
     }
 
-    /// Web's `matchChallengeEnd`: Cardinal's `stepUp.error`, or the CDN return page's message.
-    static func ends(_ message: FrameMessage) -> Bool {
+    /// Web's `matchChallengeEnd`: Cardinal's `stepUp.error`, or the return page's message from one of
+    /// `returnOrigins`, the session environment's CDNs.
+    static func ends(_ message: FrameMessage, returnOrigins: [String]) -> Bool {
         if isCardinal(message.origin) {
             return Fingerprint.cardinalMessage(message.data)?["MessageType"]?.stringValue == "stepUp.error"
         }

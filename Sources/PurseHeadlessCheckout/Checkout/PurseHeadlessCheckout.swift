@@ -500,7 +500,7 @@ public final class PurseHeadlessCheckout: ObservableObject {
         if let primary = externalThreeDSPrimary(after: result) {
             let step = await External3DSRegistry.prepareStep(
                 after: result, partner: primary.partner.wireValue, method: primary.method.wireValue,
-                runner: makeThreeDSRunner()
+                runner: makeThreeDSRunner(), environment: environment
             )
             guard let step else { return try await present(redirectionAfterStep(result.redirection?.url), using: presenter) }
             if case let .show(challenge) = step {
