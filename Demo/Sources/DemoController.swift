@@ -499,13 +499,39 @@ final class DemoController: ObservableObject {
             if state.keep || !state.name.isEmpty {
                 try checkout.registerSecondary(token, registered: state.keep, name: state.name.nonEmpty)
             }
-            let requested = state.amount.nonEmpty.flatMap { Decimal(string: $0) }
+            // A fractionable gift card needs an amount (`INVALID_TAKE_AMOUNT` otherwise): with the
+            // field left empty, the demo asks for the most the card can cover.
+            let requested: Decimal
+            if let typed = state.amount.nonEmpty.flatMap({ Decimal(string: $0) }) {
+                requested = typed
+            } else {
+                guard let whole = wholeTake(token, checkout) else {
+                    updateGiftCard(method) { $0.error = "nothing left to pay" }
+                    return
+                }
+                requested = whole
+            }
             try checkout.applySecondary(token, amount: requested)
-            updateGiftCard(method) { $0.applied = requested ?? token.balance; $0.error = nil }
+            // Read back: a `max` card ignores the amount and is capped by `payment_max_amount`.
+            let applied = appliedSlice(token.id, checkout)
+            updateGiftCard(method) { $0.applied = applied; $0.error = nil }
             log("\(method.id) → applied, left to pay \(amountText(checkout.remainingAmountToPay, checkout.currency))")
         } catch {
             updateGiftCard(method) { $0.error = "\(error)" }
         }
+    }
+
+    /// The most `token` can cover: its balance, its method's `payment_max_amount`, and what is left
+    /// to pay plus its own slice when it is already applied (a re-apply replaces that slice). `nil`
+    /// when that is 0 — there is nothing to take. Android's demo `wholeTake`.
+    private func wholeTake(_ token: SecondaryToken, _ checkout: PurseHeadlessCheckout) -> Decimal? {
+        let reach = checkout.remainingAmountToPay + (appliedSlice(token.id, checkout) ?? 0)
+        let take = min(token.balance, token.limit ?? token.balance, reach)
+        return take > 0 ? take : nil
+    }
+
+    private func appliedSlice(_ id: String, _ checkout: PurseHeadlessCheckout) -> Decimal? {
+        checkout.amountSplit.first { $0.source.id == id }?.amount
     }
 
     func removeGiftCard(_ method: SecondaryMethod) {
@@ -517,7 +543,13 @@ final class DemoController: ObservableObject {
     func useSaved(_ token: SavedSecondaryToken) {
         guard let checkout else { return }
         do {
-            try checkout.applySecondary(token)
+            // The checkout's copy: the row's may predate the balance `/init`.
+            let current = checkout.savedSecondaryTokens.first { $0.id == token.id } ?? token
+            guard let whole = wholeTake(current.asSecondaryToken(), checkout) else {
+                snackbar = "nothing left to pay"
+                return
+            }
+            try checkout.applySecondary(token, amount: whole)
             log("\(token.id) → applied from saved")
         } catch {
             snackbar = "\(error)"

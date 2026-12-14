@@ -58,7 +58,7 @@ struct SuspendedPrimaryTests {
         let checkout = try makeCheckout(amount: 479, cardSettings: ["payment_max_amount": 475])
         let gift = giftCard(balance: 10)
 
-        try checkout.applySecondary(gift)
+        try checkout.applySecondary(gift, amount: 10)
         try checkout.setPrimary(try card(checkout))
         #expect(checkout.isPaymentFulfilled)
 
@@ -77,7 +77,7 @@ struct SuspendedPrimaryTests {
         let checkout = try makeCheckout(amount: 100, cardSettings: ["payment_min_amount": 50])
 
         try checkout.setPrimary(try card(checkout))
-        try checkout.applySecondary(giftCard(balance: 60))
+        try checkout.applySecondary(giftCard(balance: 60), amount: 60)
 
         #expect(try card(checkout).disabled?.code == .minAmountNotMet)
         #expect(!checkout.isPaymentFulfilled)
@@ -88,7 +88,7 @@ struct SuspendedPrimaryTests {
         let checkout = try makeCheckout(amount: 100, cardSettings: ["payment_max_amount": 475])
 
         try checkout.setPrimary(try card(checkout))
-        try checkout.applySecondary(giftCard(balance: 10))
+        try checkout.applySecondary(giftCard(balance: 10), amount: 10)
 
         #expect(checkout.isPaymentFulfilled)
         #expect(checkout.amountSplit.count == 2)

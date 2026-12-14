@@ -229,17 +229,29 @@ struct RedirectionResolverTests {
 
     private let endpoint = "https://api.purse-test.com/payment/v2/client-sessions/2a335dd1-eb30-4f2a-bbcc-039602aafae2/redirection?api-key=a0440cda"
 
-    /// A `/validate` that already said `SUCCESS` returns this as its `redirection.url`. Following it
-    /// opens a browser on a payment that is already done.
-    @Test func theConfirmationEndpointIsNotAPSPRedirect() {
+    /// The hop before the bounce carries no result yet, so it is not the echo the resolver drops.
+    @Test func theConfirmationEndpointCarriesNoResultYet() {
         #expect(endpoint.isWidgetConfirmationEndpoint)
-        #expect(endpoint.isWidgetConfirmationRedirect)
+        #expect(!endpoint.isWidgetConfirmationRedirect)
     }
 
-    @Test func theResolverDropsIt() {
+    /// SDK-12583 #12: a `/validate` that already said `SUCCESS` returns this as its
+    /// `redirection.url`, and it is followed like web and Android. `ElementFlow` keeps the
+    /// `/validate` answer as the outcome.
+    @Test func theResolverFollowsIt() {
         let body = JSONValue.object([
             "global_status": .string("SUCCESS"),
             "redirection": .object(["url": .string(endpoint)]),
+        ])
+        #expect(RedirectionResolver.resolve(validateResponse: body, partner: "aci", method: "creditcard")
+            == .get(url: endpoint))
+    }
+
+    /// The bounced hop already carries the result, so it is still dropped — Android's rule.
+    @Test func theResolverStillDropsTheBouncedHop() {
+        let body = JSONValue.object([
+            "global_status": .string("SUCCESS"),
+            "redirection": .object(["url": .string("https://shop.example/return?purse-redirection-data=a.b.c")]),
         ])
         #expect(RedirectionResolver.resolve(validateResponse: body, partner: "aci", method: "creditcard") == nil)
     }

@@ -1,6 +1,6 @@
 // Web: packages/headless-checkout/src/utils/redirection-log.ts (`getRedirectionHostname`, `logRedirection`)
 // Same: `HEADLESS_CHECKOUT_REDIRECTION` payload — exactly one of `url` / `action` / `string_form`, hostname only, Widget V3's "couldn't parse the url".
-// Differs: `.get` is always `url` (web logs a GET built through `submitRedirectionForm` as `action`); `delegated` is what the `onRedirection` hook answered, not whether a hook is set — see `presentRedirectIfNeeded`.
+// Differs: `.get` is always `url` (web logs a GET built through `submitRedirectionForm` as `action`); `delegated` is what the `onRedirection` hook answered, not whether a hook is set — see `offerToHook(_:)` and `presentToShopper(_:using:)`.
 
 import Foundation
 

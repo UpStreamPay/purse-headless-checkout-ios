@@ -105,7 +105,7 @@ struct CoPaymentTests {
         let token = try await checkout.getSecondaryToken(method: giftMethod, pan: pan, cvv: "123")
         #expect(token.balance == Decimal(string: "30.00"))
 
-        try checkout.applySecondary(token)
+        try checkout.applySecondary(token, amount: token.balance)
         #expect(checkout.remainingAmountToPay == 70)
 
         let card = checkout.paymentMethods.compactMap { item -> PrimaryMethod? in
@@ -138,7 +138,7 @@ struct CoPaymentTests {
 
         let giftMethod = try #require(checkout.secondaryMethods.first)
         let token = try await checkout.getSecondaryToken(method: giftMethod, pan: pan, cvv: "123")
-        try checkout.applySecondary(token)
+        try checkout.applySecondary(token, amount: 100)
 
         #expect(checkout.remainingAmountToPay == 0)
         #expect(checkout.isPaymentFulfilled)
@@ -198,7 +198,7 @@ struct CoPaymentTests {
 
         let giftMethod = try #require(checkout.secondaryMethods.first)
         let token = try await checkout.getSecondaryToken(method: giftMethod, pan: pan, cvv: "123")
-        try checkout.applySecondary(token)
+        try checkout.applySecondary(token, amount: token.balance)
         checkout.removeSecondary(token)
 
         #expect(checkout.remainingAmountToPay == 100)

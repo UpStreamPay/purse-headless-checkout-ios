@@ -239,4 +239,27 @@ struct RedirectReturnKindTests {
     @Test func anOrdinaryChallengeHopIsNeither() {
         #expect(kind("https://acs.bank.example/3ds/step2") == .notReturn)
     }
+
+    /// With a host allowlist, Purse's confirmation endpoint is still loadable: a 3-D Secure
+    /// challenge posts back to it, and cancelling that navigation leaves a blank sheet. Only on a
+    /// Purse Payment API host — the same path elsewhere stays refused.
+    @Test func anAllowlistStillLetsPursesConfirmationEndpointThrough() throws {
+        let strict = RedirectPolicy(
+            returnDestination: .universalLink(host: "cdn.purse-dev.com", path: "/return/done.html"),
+            additionalAllowedHosts: ["acs.bank.example"]
+        )
+        let endpoint = try #require(URL(string: "https://api.purse-test.com/payment/v2/client-sessions/abc/redirection"))
+        let lookalike = try #require(URL(string: "https://evil.example/payment/v2/client-sessions/abc/redirection"))
+
+        #expect(strict.allowsLoading(endpoint))
+        #expect(!strict.allowsLoading(lookalike))
+        #expect(RedirectWebViewController.firstLoad(for: .get(url: endpoint.absoluteString), policy: strict)
+            == .request(endpoint))
+    }
+
+    /// SDK-12583 #22: the API's confirmation endpoint is the hop *before* the token. Finishing on it
+    /// closed the web view one hop early and handed back a URL with no `purse-redirection-data`.
+    @Test func theConfirmationEndpointIsNotTheEnd() {
+        #expect(kind("https://api.purse-test.com/payment/v2/client-sessions/abc/redirection?api-key=k") == .notReturn)
+    }
 }

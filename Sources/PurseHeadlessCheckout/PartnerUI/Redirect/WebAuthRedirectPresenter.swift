@@ -268,8 +268,9 @@ final class RedirectWebViewController: UIViewController, WKNavigationDelegate,
 
     static func returnKind(_ url: URL, action: RedirectAction, policy: RedirectPolicy) -> ReturnKind {
         let text = url.absoluteString
-        // The widget's own confirmation hop carries the result the caller already has, and is caught
-        // even when no return URL is configured.
+        // A hop carrying `purse-redirection-data` holds the result, and is caught even when no
+        // return URL is configured. The API's `/client-sessions/{id}/redirection` endpoint is the
+        // hop *before* it: finishing there would hand back a URL with no token.
         if text.isWidgetConfirmationRedirect { return .reported }
 
         let isReturn = policy.isReturn(url)

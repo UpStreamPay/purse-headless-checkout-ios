@@ -21,6 +21,10 @@ public struct ValidationResult: Sendable, Equatable {
     /// Web treats `global_status === SUCCESS` as the go-ahead for post-validation.
     public var isSuccess: Bool { status == .success }
 
+    /// `SUCCESS`, `FAILED` or `ERROR`: the payment is decided, nothing is left to confirm. A pending
+    /// answer (`WAITING`, `UNCERTAIN`, unknown) is confirmed from the merchant's backend.
+    var isFinal: Bool { status == .success || status == .failed || status == .error }
+
     public struct Redirection: Sendable, Equatable {
         public let shouldSubmitWidget: Bool
         public let url: String?

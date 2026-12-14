@@ -184,6 +184,24 @@ struct PurseHeadlessCheckoutTests {
         #expect(checkout.amountSplit[0].amount == 100)
     }
 
+    /// SDK-12583 #30: engaging before input stays allowed, but the primary is not in `amountSplit`
+    /// until its form reports complete — web shows `[]` there, not the remainder.
+    @Test func aPrimaryWithAnIncompleteFormIsLeftOutOfTheSplitUntilItIsValid() throws {
+        let checkout = try checkout()
+        let method = try firstPrimary(checkout)
+        try checkout.setPrimary(method)
+        checkout.setFulfilled(method.id, false)
+
+        #expect(checkout.amountSplit.isEmpty)
+        #expect(!checkout.isPaymentFulfilled)
+
+        checkout.setFulfilled(method.id, true)
+
+        #expect(checkout.amountSplit.map(\.source.id) == [method.id])
+        #expect(checkout.amountSplit.first?.amount == 100)
+        #expect(checkout.isPaymentFulfilled)
+    }
+
     @Test func clearingThePrimaryEmptiesTheSplit() throws {
         let checkout = try checkout()
         try checkout.setPrimary(try firstPrimary(checkout))

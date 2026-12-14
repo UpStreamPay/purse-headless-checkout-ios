@@ -38,13 +38,18 @@ public enum RedirectAction: Sendable, Equatable {
 
 public extension String {
     /// Web's `purse-redirection-data` marks the widget's own confirmation-page redirect, which
-    /// carries the payment's signed final result.
+    /// carries the payment's signed final result. Android's `isWidgetConfirmationRedirect`.
+    ///
+    /// Not ``isWidgetConfirmationEndpoint``: that hop has not bounced yet, so it carries no result,
+    /// and it is a page to follow (SDK-12583 #12), not an echo to drop.
     var isWidgetConfirmationRedirect: Bool {
-        contains("purse-redirection-data") || isWidgetConfirmationEndpoint
+        contains("purse-redirection-data")
     }
 
     /// The Payment API's own `…/client-sessions/{id}/redirection` endpoint — the confirmation hop
-    /// *before* it has bounced, so the `purse-redirection-data` marker is not on it yet.
+    /// *before* it has bounced, so the `purse-redirection-data` marker is not on it yet. A
+    /// `/validate` that already answered returns it as `redirection.url`; it is followed like web and
+    /// Android, and the `/validate` answer stays the outcome.
     var isWidgetConfirmationEndpoint: Bool {
         guard let path = URLComponents(string: self)?.path else { return false }
         return path.contains("/client-sessions/") && path.hasSuffix("/redirection")
@@ -85,6 +90,14 @@ public extension String {
 
     /// The id the orchestration API's `POST /v2/payments/{id}/captures` needs.
     var widgetConfirmationPaymentId: String? { widgetRedirectionData?.paymentId }
+}
+
+extension URL {
+    /// `isWidgetConfirmationEndpoint` on a Purse Payment API host — the only hosts
+    /// that serve it. The host check is what lets a redirect allowlist trust it.
+    var isPurseConfirmationEndpoint: Bool {
+        absoluteString.isWidgetConfirmationEndpoint && PurseEnvironment.of(apiURL: absoluteString) != nil
+    }
 }
 
 /// The `purse-redirection-data` JWT claims:

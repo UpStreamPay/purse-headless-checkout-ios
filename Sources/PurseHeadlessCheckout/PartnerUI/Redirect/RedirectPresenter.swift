@@ -1,6 +1,6 @@
 // Web: none — web navigates the page itself.
 // Same: —
-// Differs: a presenter the host drives. Android uses an in-app WebView throughout; iOS uses ASWebAuthenticationSession for the GET case, a real browser ACS providers do not refuse.
+// Differs: a presenter the host drives. Android uses an in-app WebView throughout; iOS uses ASWebAuthenticationSession for the GET case, a real browser ACS providers do not refuse. Android has no host allowlist; this one always lets Purse's confirmation endpoint through.
 
 import Foundation
 
@@ -39,11 +39,14 @@ public struct RedirectPolicy: Sendable {
         self.additionalAllowedHosts = additionalAllowedHosts
     }
 
-    /// Whether a URL may be loaded at all. `https` only.
+    /// Whether a URL may be loaded at all. `https` only. Purse's own confirmation endpoint on a
+    /// Purse Payment API host is always allowed: a 3-D Secure challenge posts back to it, and
+    /// refusing it under an allowlist leaves the shopper on a blank sheet.
     public func allowsLoading(_ url: URL) -> Bool {
         if isReturn(url) { return true }
         guard url.scheme?.lowercased() == "https" else { return false }
         guard !additionalAllowedHosts.isEmpty else { return true }
+        if url.isPurseConfirmationEndpoint { return true }
         guard let host = url.host?.lowercased() else { return false }
         return additionalAllowedHosts.contains(host)
     }

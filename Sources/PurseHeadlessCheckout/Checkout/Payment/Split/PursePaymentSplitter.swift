@@ -1,6 +1,6 @@
 // Web: packages/headless-checkout/src/session/payment/splitter/payment-splitter.ts
 // Same: one primary + N secondaries, secondaries first, primary absorbs the rest; take-policy and usage-limit refusals.
-// Differs: integer cents; no autofill middlewares; a value type rather than a class.
+// Differs: integer cents; no autofill middlewares; a value type rather than a class. `none` without an amount throws `INVALID_TAKE_AMOUNT` like web (SDK-12583 #17).
 
 import Foundation
 
@@ -57,9 +57,10 @@ public struct PursePaymentSplitter: Sendable {
         primary = source
     }
 
-    /// Draw an applied `token` down against what is left. With no `requestedAmount` the draw is the
-    /// most the token can cover: its balance, the method's `payment_max_amount` and the remaining
-    /// amount.
+    /// Draw an applied `token` down against what is left. A `max`-policy token always draws the most
+    /// it can cover: its balance, the method's `payment_max_amount` and the remaining amount. A
+    /// `none`-policy token (a fractionable gift card) draws exactly `requestedAmount`, which is
+    /// required — web's `ensureTakePolicy` throws `INVALID_TAKE_AMOUNT` without one, and so does this.
     public mutating func takeSplit(_ token: SecondaryToken, requestedAmount: Decimal? = nil) throws {
         let alreadyThis = secondaries.first { $0.token.id == token.id }?.cents ?? 0
         let remainingWithoutThis = amountCents - (rawSecondarySumCents - alreadyThis)
@@ -79,18 +80,24 @@ public struct PursePaymentSplitter: Sendable {
             }
         }
 
-        let take: Int64 = switch token.takePolicy {
+        let take: Int64
+        switch token.takePolicy {
         case .max:
-            cap
+            take = cap
         case .none:
-            try requestedAmount.map {
-                try checkedTake(
-                    Self.toCents($0),
-                    token: token,
-                    remainingWithoutThis: remainingWithoutThis,
-                    limitCents: limitCents
+            // SDK-12583 #17: no silent fallback to the cap — the shopper chooses the slice.
+            guard let requestedAmount else {
+                throw PurseCheckoutError.invalidTake(
+                    "cannot take from \(token.id): an amount is required for this method",
+                    .invalidTakeAmount
                 )
-            } ?? cap
+            }
+            take = try checkedTake(
+                Self.toCents(requestedAmount),
+                token: token,
+                remainingWithoutThis: remainingWithoutThis,
+                limitCents: limitCents
+            )
         }
 
         secondaries.removeAll { $0.token.id == token.id }
