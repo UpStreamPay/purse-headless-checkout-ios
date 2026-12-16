@@ -31,8 +31,8 @@ enum ElementFlow {
         // authentication, so however the step and the redirection after it end — returned, closed,
         // taken over by the `onRedirection` hook, the hook throwing, no presenter to open it — the
         // attempt ends as `.returnedFromRedirect`, never `.completed` on that answer, `.canceled` or
-        // `.failed`. Android's rule past `beforeRedirection`. Without a presenter the hook is still
-        // offered the redirection, and the caller can follow `pendingRedirect(for:)` itself.
+        // `.failed`. Android's rule past `beforeRedirection`. The step runs presenter or not, and the
+        // hook is offered the redirection after it.
         if checkout.externalThreeDSPrimary(after: result) != nil {
             await concludePastExternalThreeDS(result: result, host: host, checkout: checkout,
                                               presenter: presenter, listener: listener)
@@ -107,7 +107,10 @@ enum ElementFlow {
     }
 
     /// A card PSP's 3-D Secure step, then its redirection: always `.returnedFromRedirect`, with the
-    /// URL the shopper came back on when there is one. A cancelled task reports nothing.
+    /// URL the shopper came back on when there is one. The step runs first, presenter or not, and
+    /// only then is the `onRedirection` hook offered the redirection — web's `get3DSRedirection`
+    /// before its `redirectionHandler`, Android's `beforeRedirection` before its
+    /// `RedirectDispatcher`. A cancelled task reports nothing.
     @MainActor
     private static func concludePastExternalThreeDS(
         result: ValidationResult,
@@ -116,24 +119,39 @@ enum ElementFlow {
         presenter: (any RedirectPresenter)?,
         listener: any PaymentElementListener
     ) async {
-        guard let presenter else {
-            guard let action = checkout.pendingRedirect(for: result) else { return }
-            switch await askHook(action, checkout: checkout) {
-            case .cancelled:
-                return
-            case .took:
-                host.dispatch(.redirect)
-                listener.onRequiresAction()
-            case .declined, .threw:
-                break
-            }
+        if presenter != nil {
+            host.dispatch(.redirect)
+            listener.onRequiresAction()
+        }
+        guard let action = await checkout.runExternalThreeDSStep(after: result, presenter: presenter) else {
             listener.onOutcome(.returnedFromRedirect(url: nil))
             return
         }
-        host.dispatch(.redirect)
-        listener.onRequiresAction()
+        guard !Task.isCancelled else { return }
+
+        switch await askHook(action, checkout: checkout) {
+        case .cancelled:
+            return
+        case .took:
+            if presenter == nil {
+                host.dispatch(.redirect)
+                listener.onRequiresAction()
+            }
+            listener.onOutcome(.returnedFromRedirect(url: nil))
+            return
+        case .threw:
+            listener.onOutcome(.returnedFromRedirect(url: nil))
+            return
+        case .declined:
+            break
+        }
+
+        guard let presenter else {
+            listener.onOutcome(.returnedFromRedirect(url: nil))
+            return
+        }
         do {
-            if case let .returned(url)? = try await checkout.presentRedirectIfNeeded(for: result, using: presenter) {
+            if case let .returned(url) = try await checkout.presentToShopper(action, using: presenter) {
                 listener.onOutcome(.returnedFromRedirect(url: url))
             } else {
                 listener.onOutcome(.returnedFromRedirect(url: nil))

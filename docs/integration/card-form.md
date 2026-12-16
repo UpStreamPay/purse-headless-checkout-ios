@@ -59,6 +59,17 @@ whatever `presentRedirectIfNeeded` returns. The payment element ends such an att
 `.returnedFromRedirect`, even when your `onRedirection` hook takes the redirection over or throws,
 or when it has no presenter.
 
+The step always runs before your `onRedirection` hook is offered the redirection, presenter or not,
+as on web and Android: without a presenter its sheet is presented from the key window's top-most view
+controller. `pendingRedirect(for:)` cannot run it: it hands back the redirection that comes after
+the step, and following that URL yourself skips the authentication and leaves the payment pending.
+To follow the redirection yourself, call `presentRedirectIfNeeded` and take the redirection over in
+the hook.
+
+If the sheet cannot be shown (no view controller in a window, or one already presenting something)
+or the challenge URL is not `https`, nothing is shown and the shopper goes straight on to
+`redirection.url`.
+
 The challenge sheet has a Cancel button and cannot be swiped away. Cancel abandons the challenge,
 unlike web's dialog, which has no exit: the shopper still goes on to `redirection.url`, but the
 payment can stay pending (a payzen challenge left this way stays `authorize_pending`). Your backend

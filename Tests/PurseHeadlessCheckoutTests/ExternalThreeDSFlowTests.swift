@@ -176,23 +176,48 @@ struct ExternalThreeDSFlowTests {
         #expect(url == nil)
     }
 
-    /// No presenter: the step cannot be shown, the hook is still offered the redirection, and the
-    /// SUCCESS answer is not reported as `.completed` — the payment is not settled.
-    @Test func withoutAPresenterTheHookIsOfferedTheRedirectionAndTheAttemptIsAReturn() async throws {
+    /// No presenter: the step still runs first (its sheet from the key window's top-most view
+    /// controller), then the hook is offered the redirection, and the SUCCESS answer is not
+    /// reported as `.completed` — the payment is not settled.
+    @Test func withoutAPresenterTheStepRunsThenTheHookIsOfferedTheRedirection() async throws {
         stubValidate()
         let offered = Offered()
         let hooks = PurseCheckoutHooks(onRedirection: { await offered.add($0.targetURL ?? ""); return true })
         let (checkout, _) = try makeCheckout(hooks: hooks)
+        var stepPresenters: [(any RedirectPresenter)?] = []
+        checkout.runThreeDSChallenge = { _, presenter in
+            stepPresenters.append(presenter)
+            await offered.add("step")
+            return .completed
+        }
         let spy = Spy()
 
         let element = checkout.paymentElement(for: try select(checkout), listener: spy, redirect: nil)
         await element.submit().value
 
-        #expect(await offered.urls == [Self.confirmationPage])
+        #expect(stepPresenters.count == 1 && stepPresenters.first.map { $0 == nil } == true)
+        #expect(await offered.urls == ["step", Self.confirmationPage], "the step, then the hook")
         #expect(spy.requiresAction == 1)
         guard case let .returnedFromRedirect(url) = try #require(spy.outcomes.first), spy.outcomes.count == 1 else {
             Issue.record("expected a return — got \(spy.outcomes)"); return
         }
         #expect(url == nil)
+    }
+
+    /// With a presenter, a hook that declines is still offered the redirection after the step, not
+    /// before it — and then the SDK presents it.
+    @Test func theHookIsOfferedTheRedirectionAfterTheStep() async throws {
+        stubValidate()
+        let offered = Offered()
+        let hooks = PurseCheckoutHooks(onRedirection: { await offered.add($0.targetURL ?? ""); return false })
+        let (checkout, _) = try makeCheckout(hooks: hooks)
+        checkout.runThreeDSChallenge = { _, _ in await offered.add("step"); return .completed }
+        let presenter = SpyPresenter()
+
+        let element = checkout.paymentElement(for: try select(checkout), listener: Spy(), redirect: presenter)
+        await element.submit().value
+
+        #expect(await offered.urls == ["step", Self.confirmationPage])
+        #expect(presenter.presented.map(\.targetURL) == [Self.confirmationPage])
     }
 }

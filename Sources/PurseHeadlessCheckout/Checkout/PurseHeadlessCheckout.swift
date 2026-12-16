@@ -497,23 +497,36 @@ public final class PurseHeadlessCheckout: ObservableObject {
         for result: ValidationResult,
         using presenter: any RedirectPresenter
     ) async throws -> RedirectOutcome? {
-        if let primary = externalThreeDSPrimary(after: result) {
-            let step = await External3DSRegistry.prepareStep(
-                after: result, partner: primary.partner.wireValue, method: primary.method.wireValue,
-                runner: makeThreeDSRunner(), environment: environment
-            )
-            guard let step else { return try await present(redirectionAfterStep(result.redirection?.url), using: presenter) }
-            if case let .show(challenge) = step {
-                // However it ends, on to the redirection: the server reads the authentication from the PSP.
-                _ = await runThreeDSChallenge(challenge, presenter)
-            }
-            switch try await present(redirectionAfterStep(step.nextURL), using: presenter) {
+        if let next = await runExternalThreeDSStep(after: result, presenter: presenter) {
+            switch try await present(next, using: presenter) {
             case .canceled: return .returned(url: nil)
             case let outcome: return outcome
             }
         }
         guard let action = pendingRedirect(for: result) else { return nil }
         return try await present(action, using: presenter)
+    }
+
+    /// Runs the card PSP's own 3-D Secure step past `result` (SDK-12710) and returns the redirection
+    /// to send the shopper to after it, or `nil` when no step applies. The hidden collection runs
+    /// off-screen; a challenge shows in a sheet from `presenter`'s view controller, else the key
+    /// window's top-most. However the step ends, the redirection follows: the server reads the
+    /// authentication from the PSP. Web's `get3DSRedirection`, which runs before the URL is handed
+    /// to a `redirectionHandler`, and Android's `beforeRedirection`, before its `RedirectDispatcher`.
+    func runExternalThreeDSStep(
+        after result: ValidationResult,
+        presenter: (any RedirectPresenter)?
+    ) async -> RedirectAction? {
+        guard let primary = externalThreeDSPrimary(after: result) else { return nil }
+        let step = await External3DSRegistry.prepareStep(
+            after: result, partner: primary.partner.wireValue, method: primary.method.wireValue,
+            runner: makeThreeDSRunner(), environment: environment
+        )
+        guard let step else { return redirectionAfterStep(result.redirection?.url) }
+        if case let .show(challenge) = step {
+            _ = await runThreeDSChallenge(challenge, presenter)
+        }
+        return redirectionAfterStep(step.nextURL)
     }
 
     /// The primary whose card PSP has a step after `result` (SDK-12710), or `nil`. Only a
@@ -598,6 +611,13 @@ public final class PurseHeadlessCheckout: ObservableObject {
     /// confirmation page (`/client-sessions/{id}/redirection`): the answer is the outcome and there
     /// is nothing left to confirm. A pending answer in front of that page still returns it, to
     /// follow and then confirm from your backend (SDK-12583 #12).
+    ///
+    /// After a card whose PSP runs its own 3-D Secure step past `/validate` (SDK-12710), this is the
+    /// redirection to follow **after** that step, which this method cannot run: following it
+    /// directly skips the authentication and leaves the payment pending. Call
+    /// ``presentRedirectIfNeeded(for:using:)`` instead, which runs the step first; to follow the
+    /// redirection yourself, take it over in the `onRedirection` hook, which is offered it after
+    /// the step.
     public func pendingRedirect(for result: ValidationResult) -> RedirectAction? {
         // A card PSP's 3-D Secure step is still to run: the answer does not settle the payment.
         if externalThreeDSPrimary(after: result) != nil { return redirectionAfterStep(result.redirection?.url) }
