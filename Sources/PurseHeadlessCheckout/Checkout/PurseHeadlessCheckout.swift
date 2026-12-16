@@ -298,6 +298,9 @@ public final class PurseHeadlessCheckout: ObservableObject {
         // Nothing else ever called `sync()`, so the offset stayed 0 and every "server-corrected"
         // check was really the device clock. One sync at creation is what makes the correction real.
         pendingClockSync = Task { [serverClock] in await serverClock.sync() }
+        // Read once per process, long before a submit sends it in `partner_data.browser`; until it
+        // lands, `BrowserData` builds one. Never awaited: a payment must not wait on a web view.
+        Task { @MainActor in await BrowserData.loadUserAgent() }
         startExpiryWatchdog()
     }
 

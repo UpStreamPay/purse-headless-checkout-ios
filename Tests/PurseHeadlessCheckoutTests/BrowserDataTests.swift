@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WebKit
 @testable import PurseHeadlessCheckout
 
 /// `partner_data.browser`'s property names are a wire contract: the Payment API rejects the whole
@@ -30,11 +31,21 @@ struct BrowserDataTests {
         #expect(offset == -TimeZone.current.secondsFromGMT() / 60)
     }
 
-    /// A PSP validates the user agent: worldpay refuses the payment on `"MOBILE"`.
-    @Test func theUserAgentIsTheWebViews() {
+    /// A PSP validates the user agent: worldpay refuses the payment on `"MOBILE"`. Until a web view
+    /// has answered, it is built from the OS version.
+    @Test func theBuiltUserAgentIsTheWebViewsShape() {
         #expect(BrowserData.webViewUserAgent(idiom: .phone, systemVersion: "18.2")
             == "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148")
         #expect(BrowserData.webViewUserAgent(idiom: .pad, systemVersion: "18.2").contains("Macintosh"))
-        #expect(BrowserData.make(locale: nil)["user_agent"]?.stringValue == BrowserData.webViewUserAgent())
+    }
+
+    /// The one a web view really sends — not the OS version: on iOS 26.5 WebKit answers
+    /// `iPhone OS 18_7`, so a user agent built from `systemVersion` (`26_5`) differs from what the
+    /// ACS sees. Run on an iOS 26 simulator, this fails if the built one is sent.
+    @Test func theUserAgentSentIsTheOneAWebViewSends() async throws {
+        await BrowserData.loadUserAgent()
+        let actual = try await WKWebView(frame: .zero).evaluateJavaScript("navigator.userAgent") as? String
+        #expect(actual != nil)
+        #expect(BrowserData.make(locale: nil)["user_agent"]?.stringValue == actual)
     }
 }
