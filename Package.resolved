@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/klarna/klarna-mobile-sdk-spm.git",
       "state" : {
-        "revision" : "a097f13059445c52e47e94ae8a17845305215072",
-        "version" : "2.17.0"
+        "revision" : "1e7507f45f2a6de713dde898ae8e25f393a640e9",
+        "version" : "2.18.0"
       }
     },
     {
