@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import PurseHeadlessCheckout
 
 /// A card PSP's 3-D Secure step past `/validate` (SDK-12710), as the element and the public
@@ -219,5 +220,46 @@ struct ExternalThreeDSFlowTests {
 
         #expect(await offered.urls == ["step", Self.confirmationPage])
         #expect(presenter.presented.map(\.targetURL) == [Self.confirmationPage])
+    }
+
+    // MARK: The challenge sheet never leaves its caller waiting
+
+    private static let lyra = ThreeDSChallenge.lyra(
+        scriptURL: "https://static.payzen.eu/static/js/authenticate-client/V1.0/kr-authenticate.umd.js",
+        publicKey: "pk", operationURL: "https://api.payzen.eu/auth", nextURL: confirmationPage
+    )
+
+    private final class HostingPresenter: RedirectPresenter, ThreeDSChallengeHosting {
+        let host: UIViewController?
+        init(host: UIViewController?) { self.host = host }
+        func present(_ action: RedirectAction) async throws -> RedirectOutcome { .returned(url: nil) }
+        func threeDSChallengeHost() -> UIViewController? { host }
+    }
+
+    @Test func aChallengeWhoseURLMayNotBePostedToEndsAtOnceWithoutASheet() async {
+        let host = UIViewController()
+        let ending = await ThreeDSChallengeViewController.run(
+            .frame(url: "http://acs.example/creq", fields: [:], end: .axepta, timeout: .seconds(45), nextURL: ""),
+            from: HostingPresenter(host: host)
+        )
+        #expect(ending == .error)
+        #expect(host.presentedViewController == nil)
+    }
+
+    /// `present` from a view controller outside any window does nothing, silently: the caller
+    /// must not wait on a sheet that never shows.
+    @Test func aHostThatCannotPresentEndsAtOnce() async {
+        let ending = await ThreeDSChallengeViewController.run(Self.lyra, from: HostingPresenter(host: UIViewController()))
+        #expect(ending == .error)
+    }
+
+    @Test func aCancelledTaskShowsNothing() async {
+        let host = UIViewController()
+        let task = Task { @MainActor in
+            await ThreeDSChallengeViewController.run(Self.lyra, from: HostingPresenter(host: host))
+        }
+        task.cancel()
+        #expect(await task.value == .abandoned)
+        #expect(host.presentedViewController == nil)
     }
 }

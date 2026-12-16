@@ -13,21 +13,41 @@ final class ThreeDSChallengeViewController: UIViewController, WKNavigationDelega
     UIAdaptivePresentationControllerDelegate {
 
     /// Presents `challenge` from `presenter` (its own view controller, else the key window's
-    /// top-most) and returns once it ends.
+    /// top-most) and returns once it ends. Returns `.error` at once, showing nothing, when the
+    /// challenge's URL may not be posted to or that view controller cannot present now; `.abandoned`
+    /// when the calling task is cancelled.
     static func run(_ challenge: ThreeDSChallenge, from presenter: (any RedirectPresenter)?) async -> ThreeDSChallengeEnding {
-        guard let host = (presenter as? ThreeDSChallengeHosting)?.threeDSChallengeHost() ?? topViewController() else {
-            return .error
+        // Before presenting: a sheet dismissed during its own presentation stays on screen, empty.
+        guard let page = page(for: challenge) else { return .error }
+        guard !Task.isCancelled else { return .abandoned }
+        guard let host = (presenter as? ThreeDSChallengeHosting)?.threeDSChallengeHost() ?? topViewController(),
+              canPresent(from: host)
+        else { return .error }
+
+        let controller = ThreeDSChallengeViewController(challenge: challenge, page: page)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                controller.completion = { continuation.resume(returning: $0) }
+                let navigation = UINavigationController(rootViewController: controller)
+                navigation.modalPresentationStyle = .formSheet
+                // As the redirect sheet: a swipe-down would tear it off with no callback and leave the
+                // payment awaiting forever; Cancel is the way out.
+                navigation.isModalInPresentation = true
+                navigation.presentationController?.delegate = controller
+                host.present(navigation, animated: true)
+                // UIKit refuses a presentation it cannot make with a console line only: without
+                // this the caller would wait forever.
+                if navigation.presentingViewController == nil { controller.report(.error) }
+            }
+        } onCancel: {
+            Task { @MainActor in controller.finish(.abandoned) }
         }
-        return await withCheckedContinuation { continuation in
-            let controller = ThreeDSChallengeViewController(challenge: challenge) { continuation.resume(returning: $0) }
-            let navigation = UINavigationController(rootViewController: controller)
-            navigation.modalPresentationStyle = .formSheet
-            // As the redirect sheet: a swipe-down would tear it off with no callback and leave the
-            // payment awaiting forever; Cancel is the way out.
-            navigation.isModalInPresentation = true
-            navigation.presentationController?.delegate = controller
-            host.present(navigation, animated: true)
-        }
+    }
+
+    /// Whether `host` can present a sheet now: in a window, presenting nothing, not being dismissed.
+    /// `present` fails silently otherwise.
+    static func canPresent(from host: UIViewController) -> Bool {
+        host.viewIfLoaded?.window != nil && host.presentedViewController == nil && !host.isBeingDismissed
     }
 
     private static func topViewController() -> UIViewController? {
@@ -37,13 +57,19 @@ final class ThreeDSChallengeViewController: UIViewController, WKNavigationDelega
     }
 
     private let challenge: ThreeDSChallenge
+    private let page: String
     private var completion: ((ThreeDSChallengeEnding) -> Void)?
     private var webView: WKWebView?
     private var timeout: Task<Void, Never>?
+    /// Set once the presentation's transition is over: a dismiss before that is ignored.
+    private var appeared = false
+    /// An end that came during the presentation's transition, acted on once it is over.
+    private var pendingEnding: ThreeDSChallengeEnding?
+    private var dismissing = false
 
-    init(challenge: ThreeDSChallenge, completion: @escaping (ThreeDSChallengeEnding) -> Void) {
+    private init(challenge: ThreeDSChallenge, page: String) {
         self.challenge = challenge
-        self.completion = completion
+        self.page = page
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -56,10 +82,6 @@ final class ThreeDSChallengeViewController: UIViewController, WKNavigationDelega
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .cancel, target: self, action: #selector(cancelTapped)
         )
-        guard let page = Self.page(for: challenge) else {
-            finish(.error)
-            return
-        }
 
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -143,6 +165,15 @@ final class ThreeDSChallengeViewController: UIViewController, WKNavigationDelega
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        appeared = true
+        if let pendingEnding {
+            self.pendingEnding = nil
+            finish(pendingEnding)
+        }
+    }
+
     @objc private func cancelTapped() { finish(.abandoned) }
 
     /// If the system dismisses the sheet anyway, report it rather than leave the caller suspended.
@@ -150,13 +181,21 @@ final class ThreeDSChallengeViewController: UIViewController, WKNavigationDelega
         report(.abandoned)
     }
 
+    /// Dismisses the sheet, then reports `ending`: the redirection after it cannot be presented
+    /// while the sheet is still going away.
     private func finish(_ ending: ThreeDSChallengeEnding) {
-        guard completion != nil else { return }
-        if presentingViewController != nil {
-            dismiss(animated: true) { [weak self] in self?.report(ending) }
-        } else {
+        guard completion != nil, !dismissing else { return }
+        guard presentingViewController != nil else {
             report(ending)
+            return
         }
+        guard appeared else {
+            // Still presenting: UIKit would ignore the dismiss and leave the sheet up.
+            pendingEnding = pendingEnding ?? ending
+            return
+        }
+        dismissing = true
+        dismiss(animated: true) { [weak self] in self?.report(ending) }
     }
 
     private func report(_ ending: ThreeDSChallengeEnding) {
