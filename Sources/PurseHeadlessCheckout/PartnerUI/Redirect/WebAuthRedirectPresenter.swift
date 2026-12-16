@@ -146,6 +146,15 @@ public final class WebAuthRedirectPresenter: NSObject, RedirectPresenter {
     }
 }
 
+extension WebAuthRedirectPresenter: ThreeDSChallengeHosting {
+    /// The card PSP's 3-D Secure step shows where the POST redirects do.
+    func threeDSChallengeHost() -> UIViewController? {
+        var top = presentingViewController ?? Self.keyWindow?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
+}
+
 extension WebAuthRedirectPresenter: ASWebAuthenticationPresentationContextProviding {
     public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         Self.keyWindow ?? ASPresentationAnchor()

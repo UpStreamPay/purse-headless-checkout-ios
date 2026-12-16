@@ -13,7 +13,8 @@ enum TestSessions {
         entityId: String = "entity-1",
         apiURL: String? = nil,
         paymentSession: [String: Any] = Self.paymentSession(),
-        walletSession: [String: Any]? = nil
+        walletSession: [String: Any]? = nil,
+        threeDSSettings: [String: Any]? = nil
     ) -> String {
         var blob: [String: Any] = [
             "api_key": apiKey,
@@ -24,6 +25,9 @@ enum TestSessions {
         ]
         if let walletSession {
             blob["wallet_session"] = walletSession
+        }
+        if let threeDSSettings {
+            blob["three_ds_settings"] = threeDSSettings
         }
         return encode(blob)
     }
