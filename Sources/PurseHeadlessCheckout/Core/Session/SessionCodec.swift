@@ -1,5 +1,5 @@
 // Web: packages/headless-checkout `setSession(widgetData: string)` base64 decode
-// Same: same blob.
+// Same: same blob; `three_ds_settings` merged into the session as `session-utils` does.
 // Differs: nothing.
 
 import Foundation
@@ -30,12 +30,17 @@ public enum SessionCodec {
             )
         }
 
+        var paymentSession = try LegacyPaymentSessionParser.parse(paymentSessionNode)
+        // Permissive like the rest of the decode: a malformed block reads as no setting.
+        paymentSession.threeDSSettings = json["three_ds_settings"]?.objectValue
+            .map { ThreeDSSettings(vendor: $0["vendor"]?.stringValue) }
+
         return PurseSessionParams(
             apiKey: json["api_key"]?.stringValue ?? "",
             apiURL: json["api_url"]?.stringValue ?? "",
             environment: environment,
             entityId: json["entity_id"]?.stringValue ?? "",
-            paymentSession: try LegacyPaymentSessionParser.parse(paymentSessionNode),
+            paymentSession: paymentSession,
             walletSession: parseWalletSession(json["wallet_session"])
         )
     }

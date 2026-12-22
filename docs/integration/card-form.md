@@ -50,6 +50,32 @@ let outcome = try await checkout.presentRedirectIfNeeded(for: result, using: pre
 Calling `submitPayment()` without `card.submit()` fails with "client-side validation failed …
 tokenize the card form first".
 
+Some PSPs run their own 3-D Secure step (web's `vaultExtras.external3DS`, SDK-12710):
+`submitPayment()` runs the part before `/validate` (`/3ds/init` and a hidden device-data
+collection), and `presentRedirectIfNeeded` the part after it — Lyra's `KrAuthenticate`, axepta's or
+Cybersource's challenge, in a sheet presented from your presenter's view controller — before
+`redirection.url`. Past such a step `/validate`'s answer settles nothing: confirm from your backend,
+whatever `presentRedirectIfNeeded` returns. The payment element ends such an attempt as
+`.returnedFromRedirect`, even when your `onRedirection` hook takes the redirection over or throws,
+or when it has no presenter.
+
+The step always runs before your `onRedirection` hook is offered the redirection, presenter or not,
+as on web and Android: without a presenter its sheet is presented from the key window's top-most view
+controller. `pendingRedirect(for:)` cannot run it: it hands back the redirection that comes after
+the step, and following that URL yourself skips the authentication and leaves the payment pending.
+To follow the redirection yourself, call `presentRedirectIfNeeded` and take the redirection over in
+the hook.
+
+If the sheet cannot be shown (no view controller in a window, or one already presenting something)
+or the challenge URL is not `https`, nothing is shown and the shopper goes straight on to
+`redirection.url`.
+
+The challenge sheet has a Cancel button and cannot be swiped away. Cancel abandons the challenge,
+unlike web's dialog, which has no exit: the shopper still goes on to `redirection.url`, but the
+payment can stay pending (a payzen challenge left this way stays `authorize_pending`). Your backend
+reads that, not the app. Cybersource's StepUp ends on the return page of the session environment's
+Purse CDN only, as on web.
+
 ## After the process is killed, the card is typed again
 
 `CheckoutSavedState` and `PurseHeadlessCheckout.restore` bring back the session, the selected primary,
