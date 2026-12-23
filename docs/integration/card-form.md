@@ -50,6 +50,28 @@ let outcome = try await checkout.presentRedirectIfNeeded(for: result, using: pre
 Calling `submitPayment()` without `card.submit()` fails with "client-side validation failed …
 tokenize the card form first".
 
+## When a refused payment is reported
+
+`element.submit()` hands back no result. A refusal always arrives on the listener's `onOutcome`, as
+`.completed(result)` with `isSuccess` `false` — same case, same moment, on iOS and Android and for
+every PSP (SDK-12920):
+
+| `/validate` | You get | When |
+|---|---|---|
+| `FAILED` or `ERROR`, no page to show | `.completed(result)` | at once |
+| `FAILED` or `ERROR` with a page to show — the usual case: Purse's confirmation page, which leads back to your return URL | `.completed(result)` | once that page ends: the shopper is back, closed it, or it failed to load |
+| the same, with no presenter, or the page taken over by your `onRedirection` hook | `.completed(result)` | at once |
+| `SUCCESS` then a 3-D Secure challenge, refused there | `.returnedFromRedirect(url:)` | on the return: only your backend knows |
+| an HTTP error, no answer about the payment | `.failed(error)` | at once |
+
+With `CardCoordinator` you call `checkout.submitPayment()` yourself: the refusal is the result it
+returns, before any page. Read `result.status` there; what `presentRedirectIfNeeded` returns next
+does not change it.
+
+`SUCCESS` means `/validate` was accepted, not that the bank authorized the payment: some PSPs settle,
+or refuse, afterwards (Ingenico answers `SUCCESS` to a payment it then refuses). Confirm every order
+from your backend, a `.completed` with `isSuccess` included.
+
 ## After the process is killed, the card is typed again
 
 `CheckoutSavedState` and `PurseHeadlessCheckout.restore` bring back the session, the selected primary,
