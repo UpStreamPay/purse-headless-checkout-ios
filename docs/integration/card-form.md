@@ -64,6 +64,10 @@ every PSP (SDK-12920):
 | `SUCCESS` then a 3-D Secure challenge, refused there | `.returnedFromRedirect(url:)` | on the return: only your backend knows |
 | an HTTP error, no answer about the payment | `.failed(error)` | at once |
 
+`.completed` carries no return URL: after a refusal, the URL the shopper came back on, and its
+`purse-redirection-data`, are not handed to you. `result` holds the answer; to record the refusal, read
+the session from your backend.
+
 With `CardCoordinator` you call `checkout.submitPayment()` yourself: the refusal is the result it
 returns, before any page. Read `result.status` there; what `presentRedirectIfNeeded` returns next
 does not change it.
