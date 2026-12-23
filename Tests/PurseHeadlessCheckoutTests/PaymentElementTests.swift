@@ -10,7 +10,7 @@ import Testing
 @Suite(.serialized)
 struct PaymentElementTests {
 
-    private static let host = "api.purse-element.example"
+    private nonisolated static let host = "api.purse-element.example"
 
     private struct StubPlugin: PartnerUIPlugin {
         let partner: Partner
@@ -411,7 +411,7 @@ struct PaymentElementTests {
         #expect(result.status == .failed)
     }
 
-    private static let confirmationPage =
+    private nonisolated static let confirmationPage =
         "https://\(host)/payment/v2/client-sessions/payment-element-session/redirection"
 
     private func stubValidateBehindConfirmation(_ status: String) {
@@ -442,6 +442,32 @@ struct PaymentElementTests {
             return
         }
         #expect(result.isSuccess)
+    }
+
+    /// SDK-12920: the `/validate` refusal is the outcome, whichever page the platform shows after
+    /// it and however that page ends — back, closed, failed to load.
+    @Test(arguments: ["FAILED", "ERROR"], [Self.confirmationPage, "https://psp.example.com/payment-refused?txn=1"])
+    func aRefusalStaysTheOutcomeWhateverPageFollows(_ status: String, _ page: String) async throws {
+        for ending in ["returned", "canceled", "failed"] {
+            stubValidate(#"{"global_status":"\#(status)","results":[],"redirection":{"url":"\#(page)"}}"#)
+            let checkout = try makeCheckout()
+            let spy = Spy()
+            let presenter = SpyPresenter()
+            presenter.answer = ending == "canceled" ? .canceled : .returned(url: URL(string: "https://shop.example/return"))
+            if ending == "failed" { presenter.failure = PageFailedToLoad() }
+
+            let element = checkout.paymentElement(for: try selectCard(checkout), listener: spy, redirect: presenter)
+            await element.submit().value
+
+            #expect(presenter.presented.map(\.targetURL) == [page])
+            #expect(spy.requiresAction == 1)
+            #expect(spy.outcomes.count == 1)
+            guard case let .completed(result) = try #require(spy.outcomes.first) else {
+                Issue.record("a refusal is a completion — \(ending) ended as \(spy.outcomes)")
+                continue
+            }
+            #expect(result.globalStatus == status)
+        }
     }
 
     /// A pending answer behind the confirmation page is not settled: `.completed` with WAITING

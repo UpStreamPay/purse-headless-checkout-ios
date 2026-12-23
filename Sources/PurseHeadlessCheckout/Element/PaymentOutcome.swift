@@ -11,7 +11,8 @@ public enum PaymentOutcome {
     /// `/validate` answered without a redirect, or with only a page to show after it: the
     /// session's success/failure page, or Purse's confirmation page
     /// (`/client-sessions/{id}/redirection`) after a final answer (`SUCCESS`, `FAILED`, `ERROR`).
-    /// Closing that page does not change the answer. Also a final answer behind a redirect the
+    /// Closing that page does not change the answer. A refusal (`FAILED`, `ERROR`) ends here behind
+    /// any page, once that page ends (SDK-12920). Also a final answer behind a redirect the
     /// `onRedirection` hook took over, reported at once (SDK-12826). A pending answer behind the
     /// confirmation page, or behind a redirect the hook took over, ends as
     /// ``returnedFromRedirect(url:)`` instead, never as ``canceled`` or ``failed(_:)``.
