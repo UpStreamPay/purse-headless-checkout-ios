@@ -25,6 +25,9 @@ public struct ValidationResult: Sendable, Equatable {
     /// answer (`WAITING`, `UNCERTAIN`, unknown) is confirmed from the merchant's backend.
     var isFinal: Bool { status == .success || status == .failed || status == .error }
 
+    /// `FAILED` or `ERROR`: final whatever page follows, where a `SUCCESS` may still need a challenge.
+    var isRefused: Bool { status == .failed || status == .error }
+
     public struct Redirection: Sendable, Equatable {
         public let shouldSubmitWidget: Bool
         public let url: String?

@@ -1,6 +1,6 @@
 // Web: none — web navigates the page and never sees the answer come back.
 // Same: `/validate`, then web's `manageRedirection` on the answer.
-// Differs: smaller than Android's `PaymentCoordinator.capture` — `offerToHook` + `presentToShopper` do what Android's `RedirectDispatcher` does, and the hook is consulted presenter or not, as Android consults it launcher or not. Behind Purse's confirmation page, behind any redirect the `onRedirection` hook takes over or throws on, and when no presenter can open it, the attempt concludes on the `/validate` answer, as on Android: `.completed` when final, `.returnedFromRedirect` when pending.
+// Differs: smaller than Android's `PaymentCoordinator.capture` — `offerToHook` + `presentToShopper` do what Android's `RedirectDispatcher` does, and the hook is consulted presenter or not, as Android consults it launcher or not. Behind Purse's confirmation page, behind any page that follows a refusal, behind any redirect the `onRedirection` hook takes over or throws on, and when no presenter can open it, the attempt concludes on the `/validate` answer, as on Android: `.completed` when final, `.returnedFromRedirect` when pending.
 
 import Foundation
 
@@ -31,7 +31,10 @@ enum ElementFlow {
         // answer, not a step the payment still needs. It is shown when there is a presenter, and
         // the attempt always concludes on the `/validate` answer — never `.canceled` or `.failed`,
         // since the validation is spent. Android's rule for the same hop (SDK-12583 #12).
-        if let page = checkout.confirmationPage(for: result) {
+        // A refusal (`FAILED`, `ERROR`) ends the same way behind any page: nothing on it can change
+        // the answer (SDK-12920). Not `SUCCESS`, which also precedes a 3-D Secure challenge.
+        if let page = checkout.confirmationPage(for: result)
+            ?? (result.isRefused ? checkout.responseRedirect(for: result) : nil) {
             await concludeBehindConfirmationPage(page, result: result, host: host, checkout: checkout,
                                                  presenter: presenter, listener: listener)
             return
